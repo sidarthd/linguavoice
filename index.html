@@ -1,0 +1,1313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinguaVoice — Audio Translation & Voice Matching</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .pulse-ring {
+      animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      50% { transform: scale(1.15); opacity: 0.3; }
+      100% { transform: scale(0.95); opacity: 0.7; }
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/70 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-lg">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight">LinguaVoice</h1>
+          <p class="text-xs text-slate-400">Audio Translation &amp; Voice Matching</p>
+        </div>
+      </div>
+      <button id="openSettingsBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition">
+        <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        API Settings
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-5xl w-full mx-auto px-4 py-6 flex-1 space-y-6">
+
+    <!-- Language Selector Bar -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-3">
+      <div class="flex-1 w-full">
+        <label class="block text-xs text-slate-400 mb-1" for="sourceLang">Source Language</label>
+        <select id="sourceLang" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <option value="Auto-detect">Auto-detect</option>
+          <option value="English">English</option>
+          <option value="Hindi">Hindi</option>
+          <option value="Telugu">Telugu</option>
+          <option value="Spanish">Spanish</option>
+          <option value="French">French</option>
+          <option value="German">German</option>
+          <option value="Japanese">Japanese</option>
+          <option value="Korean">Korean</option>
+          <option value="Chinese (Mandarin)">Chinese (Mandarin)</option>
+          <option value="Arabic">Arabic</option>
+          <option value="Portuguese">Portuguese</option>
+          <option value="Italian">Italian</option>
+          <option value="Russian">Russian</option>
+        </select>
+      </div>
+
+      <button id="swapLangsBtn" title="Swap Languages" class="mt-4 sm:mt-5 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">
+        <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+        </svg>
+      </button>
+
+      <div class="flex-1 w-full">
+        <label class="block text-xs text-slate-400 mb-1" for="targetLang">Target Language</label>
+        <select id="targetLang" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <option value="Spanish">Spanish</option>
+          <option value="English">English</option>
+          <option value="Hindi">Hindi</option>
+          <option value="Telugu">Telugu</option>
+          <option value="French">French</option>
+          <option value="German">German</option>
+          <option value="Japanese">Japanese</option>
+          <option value="Korean">Korean</option>
+          <option value="Chinese (Mandarin)">Chinese (Mandarin)</option>
+          <option value="Arabic">Arabic</option>
+          <option value="Portuguese">Portuguese</option>
+          <option value="Italian">Italian</option>
+          <option value="Russian">Russian</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Input & Output Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+      <!-- Left: Source Audio / Text Input -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-semibold text-sm text-slate-200">Source Input</h2>
+          <div class="flex gap-2">
+            <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium transition">
+              Upload Audio
+              <input id="audioFileInput" type="file" accept="audio/*" class="hidden" />
+            </label>
+            <button id="clearBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">Clear</button>
+          </div>
+        </div>
+
+        <!-- Recording Area -->
+        <div class="flex flex-col items-center justify-center py-6 px-4 rounded-xl bg-slate-950/60 border border-slate-800/80">
+          <button id="recordBtn" class="relative w-16 h-16 rounded-full bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center shadow-lg transition">
+            <span id="recordRing" class="hidden absolute inset-0 rounded-full bg-red-500 pulse-ring"></span>
+            <svg id="micIcon" class="w-7 h-7 text-white relative z-10" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+            </svg>
+          </button>
+          <p id="recordStatus" class="text-xs text-slate-400 mt-3">Click to record your voice</p>
+          <canvas id="visualizer" width="360" height="40" class="w-full h-10 mt-3 rounded bg-slate-900/50 hidden"></canvas>
+          <audio id="sourceAudioPlayer" controls class="w-full mt-3 hidden h-9"></audio>
+          <p id="recordingMeta" class="text-[11px] text-slate-500 mt-1 hidden"></p>
+        </div>
+
+        <!-- Manual Text Input / Transcript -->
+        <div class="flex flex-col flex-1">
+          <label class="text-xs text-slate-400 mb-1" for="sourceText">Source Transcript / Text</label>
+          <textarea id="sourceText" rows="4" placeholder="Record audio, upload a file, or type text here..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
+        </div>
+
+        <button id="translateBtn" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 font-semibold text-sm shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
+          Translate &amp; Match Voice
+        </button>
+      </div>
+
+      <!-- Right: Translated Output & Voice Profile -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="font-semibold text-sm text-slate-200">Translated Output</h2>
+          <div class="flex gap-2">
+            <button id="copyBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs transition">Copy</button>
+            <button id="stopBtn" class="hidden px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white transition">Stop</button>
+            <button id="playBtn" class="px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-medium text-white transition">▶ Play Matched Voice</button>
+          </div>
+        </div>
+
+        <textarea id="translatedText" rows="5" readonly placeholder="Translation will appear here..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-slate-100 focus:outline-none resize-none"></textarea>
+
+        <!-- Voice Match Profile Card -->
+        <div id="voiceProfileCard" class="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-cyan-400">Voice Match Profile</span>
+            <span id="voiceMatchMode" class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-900/60 border border-indigo-700/50 text-indigo-200">Gemini TTS Match</span>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <label class="text-slate-400 shrink-0" for="matchedVoiceSelect">Matched Voice:</label>
+            <select id="matchedVoiceSelect" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
+              <option value="">Auto-matched from source audio</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs text-slate-400">
+            <div>Pitch: <span id="traitPitch" class="text-slate-200">—</span></div>
+            <div>Pace: <span id="traitPace" class="text-slate-200">—</span></div>
+            <div>Tone: <span id="traitTone" class="text-slate-200">—</span></div>
+            <div>Energy: <span id="traitEnergy" class="text-slate-200">—</span></div>
+            <div>Voice: <span id="traitVoice" class="text-slate-200">—</span></div>
+            <div>Timbre: <span id="traitTimbre" class="text-slate-200">—</span></div>
+          </div>
+
+          <div class="space-y-2 pt-2 border-t border-slate-800/80">
+            <label class="flex items-center justify-between text-xs text-slate-400">
+              <span>Pitch Adjust</span>
+              <span id="pitchVal" class="text-slate-200 font-mono">1.0</span>
+            </label>
+            <input id="pitchSlider" type="range" min="0.5" max="1.8" step="0.05" value="1.0" class="w-full accent-cyan-500" />
+
+            <label class="flex items-center justify-between text-xs text-slate-400">
+              <span>Speed Adjust</span>
+              <span id="rateVal" class="text-slate-200 font-mono">1.0</span>
+            </label>
+            <input id="rateSlider" type="range" min="0.6" max="1.5" step="0.05" value="1.0" class="w-full accent-indigo-500" />
+          </div>
+
+          <audio id="clonedAudioPlayer" controls class="w-full hidden h-9"></audio>
+          <a id="downloadAudioBtn" download="linguavoice-translated.wav" class="hidden w-full text-center py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-cyan-300 transition">
+            ⬇ Download Full Translated Audio (.wav)
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status Bar -->
+    <div id="statusBar" class="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-xs text-slate-300 flex items-center justify-between gap-3">
+      <span id="statusMsg">Ready. Click API Settings to add your Gemini API key.</span>
+      <span id="activeModelBadge" class="text-[11px] font-mono text-slate-500 shrink-0"></span>
+    </div>
+  </main>
+
+  <!-- API Settings Modal -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="font-semibold text-base">API Settings</h3>
+        <button id="closeSettingsBtn" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1" for="geminiKeyInput">Gemini API Key <span class="text-rose-400">*</span></label>
+          <input id="geminiKeyInput" type="password" placeholder="AIza..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1" for="modelInput">Primary Gemini Model</label>
+          <input id="modelInput" type="text" placeholder="gemini-3.5-flash-lite" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <p class="text-[11px] text-slate-500 mt-1">Automatically retries and falls back to backup Flash models on high-demand (503/429) errors.</p>
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1" for="ttsModelInput">Gemini TTS Model <span class="text-slate-500">(voice synthesis)</span></label>
+          <input id="ttsModelInput" type="text" placeholder="gemini-3.8-flash-tts" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500" />
+          <p class="text-[11px] text-slate-500 mt-1">Uses only your Gemini API key. Matches the closest voice from Gemini's 30 multilingual studio voices.</p>
+        </div>
+      </div>
+
+      <p class="text-[11px] text-slate-500">Your key is stored locally in your browser via <code>localStorage</code> and only sent to the official Gemini API.</p>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="cancelSettingsBtn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium transition">Cancel</button>
+        <button id="saveSettingsBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const el = id => document.getElementById(id);
+
+    const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+    const FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.6-flash'];
+    const DEFAULT_TTS_MODEL = 'gemini-3.8-flash-tts';
+    const FALLBACK_TTS_MODELS = ['gemini-3.8-flash-lite-tts'];
+
+    const GEMINI_VOICES = [
+      { name: 'Charon', gender: 'male', pitch: 'lower', style: 'calm, informative' },
+      { name: 'Orus', gender: 'male', pitch: 'lower-middle', style: 'calm, firm' },
+      { name: 'Fenrir', gender: 'male', pitch: 'lower-middle', style: 'passionate, energetic' },
+      { name: 'Puck', gender: 'male', pitch: 'middle', style: 'upbeat, lively' },
+      { name: 'Enceladus', gender: 'male', pitch: 'lower', style: 'soft, breathy' },
+      { name: 'Iapetus', gender: 'male', pitch: 'lower-middle', style: 'clear, clean' },
+      { name: 'Umbriel', gender: 'male', pitch: 'lower-middle', style: 'easy-going, relaxed' },
+      { name: 'Algieba', gender: 'male', pitch: 'lower', style: 'smooth, flowing' },
+      { name: 'Algenib', gender: 'male', pitch: 'lower', style: 'gravelly, textured' },
+      { name: 'Rasalgethi', gender: 'male', pitch: 'middle', style: 'informative, narrator' },
+      { name: 'Alnilam', gender: 'male', pitch: 'lower-middle', style: 'confident, firm' },
+      { name: 'Schedar', gender: 'male', pitch: 'lower-middle', style: 'even, steady' },
+      { name: 'Achird', gender: 'male', pitch: 'lower-middle', style: 'friendly, kind' },
+      { name: 'Zubenelgenubi', gender: 'male', pitch: 'lower-middle', style: 'casual, relaxed' },
+      { name: 'Sadachbia', gender: 'male', pitch: 'lower', style: 'lively, vivid' },
+      { name: 'Sadaltager', gender: 'male', pitch: 'middle', style: 'knowledgeable' },
+      { name: 'Pulcherrima', gender: 'male', pitch: 'middle', style: 'forward, energetic' },
+      { name: 'Zephyr', gender: 'female', pitch: 'higher', style: 'bright, clear' },
+      { name: 'Kore', gender: 'female', pitch: 'middle', style: 'strong, firm' },
+      { name: 'Leda', gender: 'female', pitch: 'higher', style: 'youthful, energetic' },
+      { name: 'Aoede', gender: 'female', pitch: 'middle', style: 'relaxed, natural' },
+      { name: 'Callirrhoe', gender: 'female', pitch: 'middle', style: 'friendly, easy-going' },
+      { name: 'Autonoe', gender: 'female', pitch: 'middle', style: 'bright, cheerful' },
+      { name: 'Despina', gender: 'female', pitch: 'middle', style: 'smooth, gentle' },
+      { name: 'Erinome', gender: 'female', pitch: 'middle', style: 'clear, articulate' },
+      { name: 'Laomedeia', gender: 'female', pitch: 'higher', style: 'positive, upbeat' },
+      { name: 'Achernar', gender: 'female', pitch: 'higher', style: 'soft, warm' },
+      { name: 'Gacrux', gender: 'female', pitch: 'middle', style: 'mature, steady' },
+      { name: 'Vindemiatrix', gender: 'female', pitch: 'middle', style: 'gentle, delicate' },
+      { name: 'Sulafat', gender: 'female', pitch: 'middle', style: 'warm, approachable' }
+    ];
+
+    const langCodeMap = {
+      'English': 'en-US',
+      'Hindi': 'hi-IN',
+      'Telugu': 'te-IN',
+      'Spanish': 'es-ES',
+      'French': 'fr-FR',
+      'German': 'de-DE',
+      'Japanese': 'ja-JP',
+      'Korean': 'ko-KR',
+      'Chinese (Mandarin)': 'zh-CN',
+      'Arabic': 'ar-SA',
+      'Portuguese': 'pt-BR',
+      'Italian': 'it-IT',
+      'Russian': 'ru-RU'
+    };
+
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let recordedBlob = null;
+    let audioStream = null;
+    let audioCtx = null;
+    let analyser = null;
+    let animFrameId = null;
+    let isRecording = false;
+    let activeObjectUrl = null;
+    let clonedObjectUrl = null;
+    let availableVoices = [];
+    let cachedTtsKey = null;
+    let cachedTtsBlob = null;
+    let detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon' };
+
+    function setStatus(msg, isError = false) {
+      const bar = el('statusMsg');
+      bar.textContent = msg;
+      bar.className = isError ? 'text-rose-400' : 'text-slate-300';
+    }
+
+    function updateModelBadge(modelName) {
+      el('activeModelBadge').textContent = modelName ? `Model: ${modelName}` : '';
+    }
+
+    function loadVoices() {
+      availableVoices = speechSynthesis.getVoices() || [];
+    }
+    loadVoices();
+    if (typeof speechSynthesis !== 'undefined' && speechSynthesis.onvoiceschanged !== undefined) {
+      speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
+    // Populate Gemini voice dropdown
+    function populateVoiceDropdown() {
+      const sel = el('matchedVoiceSelect');
+      sel.innerHTML = '';
+      for (const v of GEMINI_VOICES) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = `${v.name} (${v.gender}, ${v.pitch}, ${v.style})`;
+        sel.appendChild(opt);
+      }
+      sel.value = 'Charon';
+    }
+    populateVoiceDropdown();
+
+    el('matchedVoiceSelect').onchange = e => {
+      detectedVoiceProfile.matchedGeminiVoice = e.target.value;
+      cachedTtsKey = null;
+      cachedTtsBlob = null;
+      setStatus(`Selected Gemini voice: ${e.target.value}. Click "▶ Play Matched Voice" to preview.`);
+    };
+
+    // Settings Modal
+    function openSettings() {
+      el('geminiKeyInput').value = localStorage.getItem('lv_gemini_key') || '';
+      el('modelInput').value = localStorage.getItem('lv_gemini_model') || DEFAULT_MODEL;
+      el('ttsModelInput').value = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+      el('settingsModal').classList.remove('hidden');
+    }
+    function closeSettings() {
+      el('settingsModal').classList.add('hidden');
+    }
+
+    el('openSettingsBtn').onclick = openSettings;
+    el('closeSettingsBtn').onclick = closeSettings;
+    el('cancelSettingsBtn').onclick = closeSettings;
+    el('saveSettingsBtn').onclick = () => {
+      const gKey = el('geminiKeyInput').value.trim();
+      const model = el('modelInput').value.trim() || DEFAULT_MODEL;
+      const ttsModel = el('ttsModelInput').value.trim() || DEFAULT_TTS_MODEL;
+      localStorage.setItem('lv_gemini_key', gKey);
+      localStorage.setItem('lv_gemini_model', model);
+      localStorage.setItem('lv_gemini_tts_model', ttsModel);
+      updateModelBadge(model);
+      cachedTtsKey = null;
+      cachedTtsBlob = null;
+      closeSettings();
+      setStatus(gKey ? 'Settings saved.' : 'Warning: Gemini API key is empty.', !gKey);
+    };
+
+    // Auto-migrate deprecated 2.5 models if cached in localStorage
+    const deprecatedModelRe = /gemini-2\.5-(flash|flash-lite|pro)/i;
+    let savedModel = localStorage.getItem('lv_gemini_model') || DEFAULT_MODEL;
+    if (deprecatedModelRe.test(savedModel)) {
+      savedModel = DEFAULT_MODEL;
+      localStorage.setItem('lv_gemini_model', savedModel);
+    }
+    const savedTtsModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+    if (/gemini-2\.5-/i.test(savedTtsModel)) {
+      localStorage.setItem('lv_gemini_tts_model', DEFAULT_TTS_MODEL);
+    }
+    updateModelBadge(savedModel);
+    if (localStorage.getItem('lv_gemini_key')) {
+      setStatus('Ready. Record audio, upload a file, or enter text to translate.');
+    }
+
+    // Language swap
+    el('swapLangsBtn').onclick = () => {
+      const src = el('sourceLang').value;
+      const tgt = el('targetLang').value;
+      if (src !== 'Auto-detect') {
+        el('sourceLang').value = tgt;
+        el('targetLang').value = src;
+      }
+    };
+
+    // Sliders
+    el('pitchSlider').oninput = e => { el('pitchVal').textContent = parseFloat(e.target.value).toFixed(2); };
+    el('rateSlider').oninput = e => {
+      const val = parseFloat(e.target.value);
+      el('rateVal').textContent = val.toFixed(2);
+      const player = el('clonedAudioPlayer');
+      if (player) player.playbackRate = val;
+    };
+
+    // Visualizer
+    function startVisualizer(stream) {
+      const canvas = el('visualizer');
+      const ctx = canvas.getContext('2d');
+      canvas.classList.remove('hidden');
+
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      source.connect(analyser);
+
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      function draw() {
+        if (!isRecording) return;
+        animFrameId = requestAnimationFrame(draw);
+        analyser.getByteFrequencyData(dataArray);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const barWidth = (canvas.width / dataArray.length) * 1.6;
+        let x = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          const v = dataArray[i] / 255;
+          const barHeight = Math.max(2, v * canvas.height);
+          ctx.fillStyle = `rgba(99, 102, 241, ${0.35 + v * 0.65})`;
+          ctx.fillRect(x, canvas.height - barHeight, barWidth - 1, barHeight);
+          x += barWidth;
+        }
+      }
+      draw();
+    }
+
+    function stopVisualizer() {
+      if (animFrameId) cancelAnimationFrame(animFrameId);
+      animFrameId = null;
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      el('visualizer').classList.add('hidden');
+    }
+
+    function resetTtsCache() {
+      cachedTtsKey = null;
+      cachedTtsBlob = null;
+    }
+
+    function attachSourceAudio(blob, label) {
+      resetTtsCache();
+      if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+      activeObjectUrl = URL.createObjectURL(blob);
+      const player = el('sourceAudioPlayer');
+      player.muted = false;
+      player.volume = 1;
+      player.src = activeObjectUrl;
+      player.load();
+      player.classList.remove('hidden');
+
+      const kb = (blob.size / 1024).toFixed(1);
+      const meta = el('recordingMeta');
+      meta.textContent = `${label} • ${kb} KB (${blob.type || 'audio'})`;
+      meta.classList.remove('hidden');
+    }
+
+    // Recording with MIME fallback and empty-blob guard
+    el('recordBtn').onclick = async () => {
+      if (!isRecording) {
+        try {
+          if (!navigator.mediaDevices?.getUserMedia) {
+            throw new Error('Microphone API unavailable. Open via http://localhost:8000.');
+          }
+          audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          audioChunks = [];
+
+          const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+            .find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) || '';
+
+          mediaRecorder = mimeType
+            ? new MediaRecorder(audioStream, { mimeType })
+            : new MediaRecorder(audioStream);
+
+          mediaRecorder.ondataavailable = e => {
+            if (e.data && e.data.size > 0) audioChunks.push(e.data);
+          };
+
+          mediaRecorder.onstop = () => {
+            const blobType = mediaRecorder.mimeType || mimeType || 'audio/webm';
+            recordedBlob = new Blob(audioChunks, { type: blobType });
+            audioStream?.getTracks().forEach(t => t.stop());
+            audioStream = null;
+            stopVisualizer();
+
+            if (!recordedBlob.size) {
+              setStatus('Recording was empty. Speak for 2–3 seconds and check your macOS microphone input.', true);
+              el('recordStatus').textContent = 'No audio captured — try again';
+              return;
+            }
+
+            attachSourceAudio(recordedBlob, 'Recorded clip');
+            el('recordStatus').textContent = 'Recording saved. Click to record again.';
+            setStatus(`Captured ${(recordedBlob.size / 1024).toFixed(1)} KB of audio.`);
+          };
+
+          mediaRecorder.start(200);
+          isRecording = true;
+          el('recordRing').classList.remove('hidden');
+          el('recordStatus').textContent = 'Recording... click again to stop';
+          startVisualizer(audioStream);
+          setStatus('Recording microphone input...');
+        } catch (err) {
+          setStatus('Microphone error: ' + err.message, true);
+        }
+      } else {
+        isRecording = false;
+        el('recordRing').classList.add('hidden');
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.stop();
+        }
+      }
+    };
+
+    // File upload
+    el('audioFileInput').onchange = e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      recordedBlob = file;
+      attachSourceAudio(file, file.name);
+      el('recordStatus').textContent = `Loaded: ${file.name}`;
+      setStatus(`Loaded audio file "${file.name}".`);
+    };
+
+    // Clear
+    el('clearBtn').onclick = () => {
+      resetTtsCache();
+      recordedBlob = null;
+      audioChunks = [];
+      detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon' };
+      el('sourceText').value = '';
+      el('translatedText').value = '';
+      el('sourceAudioPlayer').classList.add('hidden');
+      el('sourceAudioPlayer').removeAttribute('src');
+      el('recordingMeta').classList.add('hidden');
+      el('clonedAudioPlayer').classList.add('hidden');
+      el('clonedAudioPlayer').removeAttribute('src');
+      el('recordStatus').textContent = 'Click to record your voice';
+      ['traitPitch', 'traitPace', 'traitTone', 'traitEnergy', 'traitVoice', 'traitTimbre'].forEach(id => el(id).textContent = '—');
+      speechSynthesis.cancel();
+      setStatus('Cleared.');
+    };
+
+    // Encode Float32Array mono audio slice to 16-bit PCM WAV Blob
+    function encodeFloat32ToWavBlob(samples, sampleRate) {
+      const len = samples.length;
+      const buffer = new ArrayBuffer(44 + len * 2);
+      const view = new DataView(buffer);
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + len * 2, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, len * 2, true);
+      let offset = 44;
+      for (let i = 0; i < len; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    // Downsample AudioBuffer to 16 kHz mono Float32Array
+    function audioBufferToMono16k(audioBuffer) {
+      const numChannels = audioBuffer.numberOfChannels;
+      const origRate = audioBuffer.sampleRate;
+      const origLen = audioBuffer.length;
+      const mono = new Float32Array(origLen);
+      for (let ch = 0; ch < numChannels; ch++) {
+        const data = audioBuffer.getChannelData(ch);
+        for (let i = 0; i < origLen; i++) mono[i] += data[i] / numChannels;
+      }
+      const targetRate = 16000;
+      if (origRate === targetRate) return { samples: mono, sampleRate: targetRate };
+      const ratio = origRate / targetRate;
+      const newLen = Math.round(origLen / ratio);
+      const out = new Float32Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const srcIdx = i * ratio;
+        const idx0 = Math.floor(srcIdx);
+        const idx1 = Math.min(origLen - 1, idx0 + 1);
+        const frac = srcIdx - idx0;
+        out[i] = mono[idx0] * (1 - frac) + mono[idx1] * frac;
+      }
+      return { samples: out, sampleRate: targetRate };
+    }
+
+    // Split a long audio Blob into ~chunkSec WAV chunks for complete transcription & translation
+    async function splitAudioIntoWavChunks(blob, chunkSec = 45) {
+      const arrayBuf = await blob.arrayBuffer();
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+        const duration = decoded.duration;
+        if (duration <= chunkSec + 5) {
+          return [{ blob, startSec: 0, endSec: duration, totalDuration: duration }];
+        }
+        const { samples, sampleRate } = audioBufferToMono16k(decoded);
+        const chunkSamples = chunkSec * sampleRate;
+        const chunks = [];
+        for (let start = 0; start < samples.length; start += chunkSamples) {
+          const end = Math.min(samples.length, start + chunkSamples);
+          const slice = samples.subarray(start, end);
+          chunks.push({
+            blob: encodeFloat32ToWavBlob(slice, sampleRate),
+            startSec: start / sampleRate,
+            endSec: end / sampleRate,
+            totalDuration: duration
+          });
+        }
+        return chunks;
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+
+    function formatMMSS(sec) {
+      const s = Math.max(0, Math.round(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, '0')}`;
+    }
+
+    // Split long translated text into natural sentence-boundary chunks for full-length TTS
+    function splitTextForTTS(text, maxChars = 420) {
+      const normalized = text.replace(/\r\n/g, '\n').trim();
+      if (normalized.length <= maxChars) return [normalized];
+
+      const rawSentences = normalized.match(/[^.!?।\n]+[.!?।\n]*|\n+/g) || [normalized];
+      const chunks = [];
+      let current = '';
+
+      for (const piece of rawSentences) {
+        const part = piece.trim();
+        if (!part) continue;
+        if (part.length > maxChars) {
+          if (current) { chunks.push(current.trim()); current = ''; }
+          const words = part.split(/\s+/);
+          for (const w of words) {
+            if ((current + ' ' + w).trim().length > maxChars) {
+              if (current) chunks.push(current.trim());
+              current = w;
+            } else {
+              current = (current + ' ' + w).trim();
+            }
+          }
+          continue;
+        }
+        if ((current + ' ' + part).trim().length > maxChars) {
+          if (current) chunks.push(current.trim());
+          current = part;
+        } else {
+          current = (current + ' ' + part).trim();
+        }
+      }
+      if (current.trim()) chunks.push(current.trim());
+      return chunks;
+    }
+
+    // Extract raw 16-bit mono PCM bytes & sampleRate from a WAV byte array
+    function parseWavBytes(bytes) {
+      if (bytes.length < 44) return null;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const riff = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+      const wave = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+      if (riff !== 'RIFF' || wave !== 'WAVE') return null;
+
+      let sampleRate = 24000;
+      let offset = 12;
+      while (offset + 8 <= bytes.length) {
+        const id = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+        const size = view.getUint32(offset + 4, true);
+        if (id === 'fmt ' && offset + 16 <= bytes.length) {
+          sampleRate = view.getUint32(offset + 12, true);
+        } else if (id === 'data') {
+          const start = offset + 8;
+          const end = Math.min(bytes.length, start + size);
+          return { pcm: bytes.subarray(start, end), sampleRate };
+        }
+        offset += 8 + size;
+      }
+      return { pcm: bytes.subarray(44), sampleRate };
+    }
+
+    // Concatenate multiple PCM16 Uint8Array chunks with a tiny pause into one WAV Blob
+    function concatPcmChunksToWav(pcmChunks, sampleRate = 24000, pauseMs = 120) {
+      const pauseBytesLen = Math.round(sampleRate * (pauseMs / 1000)) * 2;
+      let totalLen = 0;
+      pcmChunks.forEach((c, idx) => {
+        totalLen += c.length;
+        if (idx < pcmChunks.length - 1) totalLen += pauseBytesLen;
+      });
+      const merged = new Uint8Array(totalLen);
+      let offset = 0;
+      pcmChunks.forEach((c, idx) => {
+        merged.set(c, offset);
+        offset += c.length;
+        if (idx < pcmChunks.length - 1) offset += pauseBytesLen;
+      });
+      return pcm16ToWavBlob(merged, sampleRate, 1);
+    }
+
+    // Helper: Blob to Base64
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = String(reader.result || '');
+          const comma = result.indexOf(',');
+          resolve(comma >= 0 ? result.slice(comma + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read audio file.'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    // Gemini API call with retry, exponential backoff & fallback models
+    async function callGeminiWithRetry(apiKey, payload) {
+      const primary = localStorage.getItem('lv_gemini_model') || DEFAULT_MODEL;
+      const models = [primary, ...FALLBACK_MODELS.filter(m => m !== primary)];
+      let lastError = null;
+
+      for (const model of models) {
+        updateModelBadge(model);
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              }
+            );
+
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              return { data, model };
+            }
+
+            const msg = data.error?.message || `HTTP ${res.status}`;
+            const isOverloaded =
+              res.status === 503 ||
+              res.status === 429 ||
+              res.status === 500 ||
+              /high demand|overloaded|unavailable|quota|rate limit/i.test(msg);
+            const isModelMissing =
+              res.status === 404 ||
+              /not found|not supported|deprecated|retired|no longer available/i.test(msg);
+
+            if (isModelMissing) {
+              lastError = new Error(`${model}: ${msg}`);
+              break; // skip immediately to next fallback model
+            }
+
+            if (!isOverloaded) {
+              throw new Error(msg);
+            }
+
+            lastError = new Error(msg);
+            if (attempt < 2) {
+              const waitMs = 1500 * Math.pow(2, attempt); // 1.5s, 3s
+              setStatus(`${model} is busy (${res.status}) — retrying in ${(waitMs / 1000).toFixed(1)}s...`);
+              await new Promise(r => setTimeout(r, waitMs));
+            } else {
+              setStatus(`${model} stayed busy — trying backup model...`);
+            }
+          } catch (err) {
+            if (err.name === 'TypeError') {
+              lastError = new Error('Network error contacting Gemini API.');
+              if (attempt < 2) {
+                await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+                continue;
+              }
+            } else {
+              throw err;
+            }
+          }
+        }
+      }
+
+      throw lastError || new Error('All Gemini models are temporarily overloaded. Please try again in a minute.');
+    }
+
+    // Extract JSON safely from Gemini response parts
+    function extractJsonPayload(data) {
+      const partsOut = data.candidates?.[0]?.content?.parts || [];
+      const nonThoughtText = partsOut
+        .filter(p => !p.thought && typeof p.text === 'string')
+        .map(p => p.text)
+        .join('')
+        .trim();
+
+      const fallbackText = partsOut
+        .filter(p => typeof p.text === 'string')
+        .map(p => p.text)
+        .join('')
+        .trim();
+
+      const rawText = nonThoughtText || fallbackText;
+      if (!rawText) {
+        const blockReason = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason;
+        throw new Error(blockReason ? `Empty response (${blockReason}).` : 'Model returned an empty response.');
+      }
+
+      const cleaned = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      try {
+        return JSON.parse(cleaned);
+      } catch {
+        const match = cleaned.match(/\{[\s\S]*\}/);
+        if (match) return JSON.parse(match[0]);
+        throw new Error('Could not parse JSON from model response.');
+      }
+    }
+
+    // Translate & Match Voice (automatically chunks long audio so the ENTIRE file is translated)
+    el('translateBtn').onclick = async () => {
+      const apiKey = localStorage.getItem('lv_gemini_key') || '';
+      if (!apiKey) {
+        openSettings();
+        setStatus('Please add your Gemini API key first.', true);
+        return;
+      }
+
+      const manualText = el('sourceText').value.trim();
+      if (!recordedBlob && !manualText) {
+        setStatus('Record audio, upload an audio file, or type text to translate.', true);
+        return;
+      }
+
+      const srcLang = el('sourceLang').value;
+      const tgtLang = el('targetLang').value;
+      const btn = el('translateBtn');
+      btn.disabled = true;
+      btn.textContent = 'Translating...';
+      resetTtsCache();
+      el('downloadAudioBtn').classList.add('hidden');
+
+      try {
+        // Case A: Audio input (recorded or uploaded) -> chunk if > 50s so nothing is skipped/summarized
+        if (recordedBlob) {
+          setStatus('Preparing audio for full-length translation...');
+          let chunks = [{ blob: recordedBlob, startSec: 0, endSec: 0, totalDuration: 0 }];
+          try {
+            chunks = await splitAudioIntoWavChunks(recordedBlob, 45);
+          } catch (splitErr) {
+            console.warn('Could not decode audio for chunking; sending as single clip:', splitErr);
+          }
+
+          const allTranscripts = [];
+          const allTranslations = [];
+          let usedModel = '';
+
+          for (let i = 0; i < chunks.length; i++) {
+            const chunk = chunks[i];
+            const label = chunks.length > 1
+              ? `part ${i + 1}/${chunks.length} (${formatMMSS(chunk.startSec)}–${formatMMSS(chunk.endSec)})`
+              : 'audio';
+            btn.textContent = chunks.length > 1 ? `Translating ${i + 1}/${chunks.length}...` : 'Translating...';
+            setStatus(`Transcribing & translating ${label}...`);
+
+            const isFirst = i === 0;
+            const instruction = [
+              `You are translating ${label} of a speech recording from ${srcLang !== 'Auto-detect' ? srcLang : 'the spoken language'} into ${tgtLang}.`,
+              'IMPORTANT: Transcribe EVERY SINGLE WORD spoken in this audio chunk verbatim. Do NOT summarize, omit, or shorten any sentence.',
+              `Translate the complete transcript accurately and naturally into ${tgtLang}.`,
+              isFirst
+                ? 'Also analyze the speaker voice profile from this audio.'
+                : 'Return an empty object {} for voiceProfile.',
+              'Respond strictly as a JSON object:',
+              '{',
+              '  "transcript": "complete verbatim transcript of this chunk",',
+              '  "translation": "complete natural translation of this chunk",',
+              isFirst
+                ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "short description", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
+                : '  "voiceProfile": {}',
+              '}',
+              isFirst
+                ? 'Choose matchedGeminiVoice that best matches the speaker gender, pitch, warmth, and energy from:\n' +
+                  GEMINI_VOICES.map(v => `${v.name} (${v.gender}, ${v.pitch}, ${v.style})`).join('; ')
+                : ''
+            ].filter(Boolean).join('\n');
+
+            const base64Audio = await blobToBase64(chunk.blob);
+            const cleanMime = (chunk.blob.type || 'audio/wav').split(';')[0];
+
+            const { data, model } = await callGeminiWithRetry(apiKey, {
+              contents: [{
+                parts: [
+                  { text: instruction },
+                  { inlineData: { mimeType: cleanMime, data: base64Audio } }
+                ]
+              }],
+              generationConfig: { responseMimeType: 'application/json' }
+            });
+            usedModel = model;
+
+            const parsed = extractJsonPayload(data);
+            const chunkTranscript = (parsed.transcript || '').trim();
+            const chunkTranslation = (parsed.translation || '').trim();
+
+            if (chunkTranscript) allTranscripts.push(chunkTranscript);
+            if (chunkTranslation) allTranslations.push(chunkTranslation);
+
+            // Live progressive update so user sees the entire file filling in
+            el('sourceText').value = allTranscripts.join('\n\n');
+            el('translatedText').value = allTranslations.join('\n\n');
+
+            if (isFirst && parsed.voiceProfile) {
+              const vp = parsed.voiceProfile;
+              const validVoiceNames = GEMINI_VOICES.map(v => v.name);
+              let pickedVoice = validVoiceNames.find(n => n.toLowerCase() === String(vp.matchedGeminiVoice || '').toLowerCase());
+              if (!pickedVoice) {
+                pickedVoice = (vp.gender || '').toLowerCase() === 'female' ? 'Sulafat' : 'Charon';
+              }
+              detectedVoiceProfile = {
+                gender: (vp.gender || 'neutral').toLowerCase(),
+                timbre: (vp.timbre || 'neutral').toLowerCase(),
+                pitch: (vp.pitch || 'medium').toLowerCase(),
+                energy: (vp.energy || 'moderate').toLowerCase(),
+                matchedGeminiVoice: pickedVoice
+              };
+              el('matchedVoiceSelect').value = pickedVoice;
+              el('traitPitch').textContent = vp.pitch || 'medium';
+              el('traitPace').textContent = vp.pace || 'normal';
+              el('traitTone').textContent = vp.tone || 'neutral';
+              el('traitEnergy').textContent = vp.energy || 'moderate';
+              el('traitVoice').textContent = vp.gender || 'neutral';
+              el('traitTimbre').textContent = vp.timbre || 'neutral';
+              if (typeof vp.suggestedPitch === 'number' && vp.suggestedPitch >= 0.5 && vp.suggestedPitch <= 1.8) {
+                el('pitchSlider').value = vp.suggestedPitch.toFixed(2);
+                el('pitchVal').textContent = vp.suggestedPitch.toFixed(2);
+              }
+              if (typeof vp.suggestedRate === 'number' && vp.suggestedRate >= 0.6 && vp.suggestedRate <= 1.5) {
+                el('rateSlider').value = vp.suggestedRate.toFixed(2);
+                el('rateVal').textContent = vp.suggestedRate.toFixed(2);
+              }
+            }
+          }
+
+          if (!allTranslations.length) {
+            setStatus('Translation finished, but no translated text was returned. Try clearer audio or text.', true);
+            return;
+          }
+          const durationNote = chunks.length > 1
+            ? ` (all ${chunks.length} parts, ${formatMMSS(chunks[0].totalDuration)})`
+            : '';
+          setStatus(`Full translation complete${durationNote} via ${usedModel}! Click "▶ Play Matched Voice" to generate full audio.`);
+          return;
+        }
+
+        // Case B: Text-only input
+        const instruction = [
+          `Translate the entire source text below from ${srcLang !== 'Auto-detect' ? srcLang : 'its original language'} into ${tgtLang}.`,
+          'Do NOT summarize or skip any sentence. Translate completely and naturally.',
+          'Respond strictly as JSON: { "transcript": "...", "translation": "..." }'
+        ].join('\n');
+
+        const { data, model } = await callGeminiWithRetry(apiKey, {
+          contents: [{ parts: [{ text: instruction }, { text: `Source text:\n${manualText}` }] }],
+          generationConfig: { responseMimeType: 'application/json' }
+        });
+        const parsed = extractJsonPayload(data);
+        const translation = (parsed.translation || '').trim();
+        el('sourceText').value = parsed.transcript || manualText;
+        el('translatedText').value = translation;
+        if (!translation) {
+          setStatus('Translation finished, but no translated text was returned.', true);
+          return;
+        }
+        setStatus(`Translation complete via ${model}! Click "▶ Play Matched Voice" to listen.`);
+      } catch (err) {
+        setStatus('Error: ' + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Translate & Match Voice';
+      }
+    };
+
+    // Copy translated text
+    el('copyBtn').onclick = async () => {
+      const text = el('translatedText').value.trim();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus('Copied translated text to clipboard.');
+      } catch {
+        setStatus('Could not copy automatically — select text and press Cmd+C.', true);
+      }
+    };
+
+    // Stop playback
+    el('stopBtn').onclick = () => {
+      speechSynthesis.cancel();
+      const cloned = el('clonedAudioPlayer');
+      cloned.pause();
+      cloned.currentTime = 0;
+      el('stopBtn').classList.add('hidden');
+      setStatus('Playback stopped.');
+    };
+
+    // Score available system voices to match source speaker gender & language
+    function pickBestVoice(targetCode, genderHint) {
+      const voices = availableVoices.length ? availableVoices : speechSynthesis.getVoices();
+      if (!voices.length) return null;
+
+      const targetLower = targetCode.toLowerCase();
+      const baseLang = targetLower.split('-')[0];
+      const maleHints = /\b(male|man|daniel|alex|fred|oliver|aaron|arthur|gordon|rishi|jorge|diego|carlos|thomas|luca|markus|hans|ivan|yuri|otoya|kenji|minho|maged|tarik|felipe|matteo)\b/i;
+      const femaleHints = /\b(female|woman|samantha|victoria|karen|moira|tessa|fiona|veena|lekha|monica|paulina|amelie|audrey|anna|kyoko|yuna|ting|meijia|laila|luciana|alice|milena|google.*female)\b/i;
+
+      let best = null;
+      let bestScore = -1;
+
+      for (const v of voices) {
+        const vLang = (v.lang || '').toLowerCase();
+        const vName = v.name || '';
+        let score = 0;
+
+        if (vLang === targetLower) score += 100;
+        else if (vLang.startsWith(baseLang)) score += 60;
+        else continue;
+
+        if (genderHint === 'male') {
+          if (maleHints.test(vName)) score += 25;
+          if (femaleHints.test(vName)) score -= 15;
+        } else if (genderHint === 'female') {
+          if (femaleHints.test(vName)) score += 25;
+          if (maleHints.test(vName)) score -= 15;
+        }
+
+        if (/enhanced|premium|natural|neural|siri/i.test(vName)) score += 10;
+        if (v.localService) score += 2;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = v;
+        }
+      }
+
+      return best;
+    }
+
+    // Wrap raw 16-bit signed little-endian PCM (e.g. 24 kHz mono) in a standard WAV header
+    function pcm16ToWavBlob(pcmBytes, sampleRate = 24000, numChannels = 1) {
+      const buffer = new ArrayBuffer(44 + pcmBytes.length);
+      const view = new DataView(buffer);
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + pcmBytes.length, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numChannels, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * numChannels * 2, true);
+      view.setUint16(32, numChannels * 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, pcmBytes.length, true);
+      new Uint8Array(buffer, 44).set(pcmBytes);
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    function base64ToUint8Array(base64) {
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    // Synthesize ONE text chunk via Gemini TTS and return raw PCM16 + sampleRate
+    async function requestSingleTtsChunk(apiKey, chunkText, voiceName, targetCode) {
+      const primaryTts = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+      const ttsModels = [primaryTts, ...FALLBACK_TTS_MODELS.filter(m => m !== primaryTts)];
+      let lastErr = null;
+      let inlineAudio = null;
+      let usedModel = primaryTts;
+
+      for (const model of ttsModels) {
+        usedModel = model;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: chunkText }] }],
+                generationConfig: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    languageCode: targetCode,
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } }
+                  }
+                }
+              })
+            }
+          );
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const parts = data.candidates?.[0]?.content?.parts || [];
+            inlineAudio = parts.find(p => p.inlineData?.data)?.inlineData || null;
+            if (inlineAudio) break;
+            lastErr = new Error(`${model} returned no audio data.`);
+            break;
+          }
+
+          const msg = data.error?.message || `HTTP ${res.status}`;
+          if (/languageCode/i.test(msg)) {
+            const retryRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: chunkText }] }],
+                  generationConfig: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
+                  }
+                })
+              }
+            );
+            const retryData = await retryRes.json().catch(() => ({}));
+            if (retryRes.ok) {
+              const parts = retryData.candidates?.[0]?.content?.parts || [];
+              inlineAudio = parts.find(p => p.inlineData?.data)?.inlineData || null;
+              if (inlineAudio) break;
+            }
+          }
+
+          const isMissing = res.status === 404 || /not found|not supported|deprecated|retired|no longer available/i.test(msg);
+          const isBusy = res.status === 503 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit/i.test(msg);
+          lastErr = new Error(`${model}: ${msg}`);
+          if (isMissing) break;
+          if (!isBusy) throw lastErr;
+          await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+        }
+        if (inlineAudio) break;
+      }
+
+      if (!inlineAudio) throw lastErr || new Error('Gemini TTS returned no audio.');
+
+      const bytes = base64ToUint8Array(inlineAudio.data);
+      const mime = (inlineAudio.mimeType || '').toLowerCase();
+      if (mime.includes('wav')) {
+        const parsed = parseWavBytes(bytes);
+        if (parsed) return { pcm: parsed.pcm, sampleRate: parsed.sampleRate, usedModel };
+      }
+      if (mime.includes('pcm') || mime.includes('l16') || !mime) {
+        const rateMatch = mime.match(/rate=(\d+)/);
+        const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+        return { pcm: bytes, sampleRate, usedModel };
+      }
+      // Fallback for compressed audio (mp3/ogg): decode to PCM16
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        const ch = decoded.getChannelData(0);
+        const pcm = new Uint8Array(ch.length * 2);
+        const view = new DataView(pcm.buffer);
+        for (let i = 0; i < ch.length; i++) {
+          const s = Math.max(-1, Math.min(1, ch[i]));
+          view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        }
+        return { pcm, sampleRate: decoded.sampleRate, usedModel };
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+
+    // Synthesize FULL translated text in sentence chunks and stitch into ONE seamless WAV file
+    async function speakWithGeminiTTS(apiKey, text, voiceName, targetCode) {
+      const cacheKey = `${voiceName}|${targetCode}|${text}`;
+      let audioBlob = cachedTtsKey === cacheKey ? cachedTtsBlob : null;
+      let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+
+      if (!audioBlob) {
+        const textChunks = splitTextForTTS(text, 420);
+        const pcmChunks = [];
+        let sampleRate = 24000;
+
+        for (let i = 0; i < textChunks.length; i++) {
+          const label = textChunks.length > 1 ? `chunk ${i + 1}/${textChunks.length}` : 'audio';
+          setStatus(`Generating matched "${voiceName}" voice (${label})...`);
+          const res = await requestSingleTtsChunk(apiKey, textChunks[i], voiceName, targetCode);
+          pcmChunks.push(res.pcm);
+          sampleRate = res.sampleRate || sampleRate;
+          usedModel = res.usedModel;
+        }
+
+        audioBlob = concatPcmChunksToWav(pcmChunks, sampleRate, 120);
+        cachedTtsKey = cacheKey;
+        cachedTtsBlob = audioBlob;
+      }
+
+      if (clonedObjectUrl) URL.revokeObjectURL(clonedObjectUrl);
+      clonedObjectUrl = URL.createObjectURL(audioBlob);
+
+      const player = el('clonedAudioPlayer');
+      player.src = clonedObjectUrl;
+      player.playbackRate = parseFloat(el('rateSlider').value) || 1.0;
+      player.load();
+      player.classList.remove('hidden');
+
+      const dlBtn = el('downloadAudioBtn');
+      dlBtn.href = clonedObjectUrl;
+      dlBtn.classList.remove('hidden');
+
+      el('voiceMatchMode').textContent = `Gemini TTS (${voiceName})`;
+      el('stopBtn').classList.remove('hidden');
+      player.onended = () => {
+        el('stopBtn').classList.add('hidden');
+        setStatus(`Finished playing full "${voiceName}" audio.`);
+      };
+      await player.play();
+      setStatus(`Playing full translated audio in "${voiceName}" voice (${usedModel})!`);
+    }
+
+    // Play Matched Voice using Gemini API key (falls back to Browser TTS if Gemini TTS fails)
+    el('playBtn').onclick = async () => {
+      const text = el('translatedText').value.trim();
+      if (!text) {
+        setStatus('Nothing to play yet. Translate something first.', true);
+        return;
+      }
+
+      speechSynthesis.cancel();
+      const apiKey = localStorage.getItem('lv_gemini_key') || '';
+      const targetLang = el('targetLang').value;
+      const targetCode = langCodeMap[targetLang] || 'en-US';
+      const voiceName = el('matchedVoiceSelect').value || detectedVoiceProfile.matchedGeminiVoice || 'Charon';
+
+      if (apiKey) {
+        el('playBtn').disabled = true;
+        try {
+          await speakWithGeminiTTS(apiKey, text, voiceName, targetCode);
+          return;
+        } catch (err) {
+          setStatus(`Gemini TTS error (${err.message}) — falling back to browser voice.`, true);
+        } finally {
+          el('playBtn').disabled = false;
+        }
+      }
+
+      const matched = pickBestVoice(targetCode, detectedVoiceProfile.gender);
+      el('voiceMatchMode').textContent = 'Browser TTS Fallback';
+
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = targetCode;
+      if (matched) utter.voice = matched;
+      utter.pitch = parseFloat(el('pitchSlider').value) || 1.0;
+      utter.rate = parseFloat(el('rateSlider').value) || 1.0;
+
+      el('stopBtn').classList.remove('hidden');
+      utter.onend = () => {
+        el('stopBtn').classList.add('hidden');
+        setStatus('Playback finished.');
+      };
+      utter.onerror = e => {
+        el('stopBtn').classList.add('hidden');
+        setStatus(`Speech playback error: ${e.error}`, true);
+      };
+
+      setStatus(
+        matched
+          ? `Playing with ${matched.name} (${matched.lang}, matched ${detectedVoiceProfile.gender} profile)...`
+          : `No dedicated ${targetCode} voice found on this Mac; attempting default voice...`
+      );
+      speechSynthesis.speak(utter);
+    };
+  </script>
+</body>
+</html>
