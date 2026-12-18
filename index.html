@@ -165,68 +165,10 @@
           </div>
 
           <div class="flex items-center justify-between gap-2 text-xs">
-            <label class="text-slate-400 shrink-0" for="voiceModeSelect">Voice Mode:</label>
-            <select id="voiceModeSelect" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
-              <option value="prebuilt">Studio Match (30 Gemini voices)</option>
-              <option value="design">Voice Design (custom AI voice for any file)</option>
-              <option value="replicate">Voice Replication (exact clone of your voice)</option>
-            </select>
-          </div>
-
-          <div id="prebuiltVoiceRow" class="flex items-center justify-between gap-2 text-xs">
             <label class="text-slate-400 shrink-0" for="matchedVoiceSelect">Matched Voice:</label>
             <select id="matchedVoiceSelect" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
               <option value="">Auto-matched from source audio</option>
             </select>
-          </div>
-
-          <!-- Voice Design Panel (no consent clip needed, works on any source file) -->
-          <div id="voiceDesignPanel" class="hidden bg-slate-900/80 border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
-            <div class="flex items-center justify-between">
-              <span class="font-medium text-indigo-300">Custom Voice Design</span>
-              <span id="designedVoiceStatus" class="text-[11px] text-slate-400">Not created yet</span>
-            </div>
-            <textarea id="designPromptInput" rows="2" placeholder="Voice description will auto-fill after translation (e.g., Warm lower-middle male voice, calm, clear articulation)..." class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-[11px] text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-none"></textarea>
-            <div class="flex gap-2">
-              <button id="createDesignVoiceBtn" class="flex-1 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition disabled:opacity-50">
-                Create Designed Voice
-              </button>
-              <button id="clearDesignVoiceBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">
-                Reset
-              </button>
-            </div>
-          </div>
-
-          <!-- Voice Replication Panel (requires reference + consent clip from the same speaker) -->
-          <div id="voiceReplicatePanel" class="hidden bg-slate-900/80 border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
-            <div class="flex items-center justify-between">
-              <span class="font-medium text-cyan-300">Exact Voice Replication</span>
-              <span id="replicatedVoiceStatus" class="text-[11px] text-slate-400">No consent clip yet</span>
-            </div>
-            <p class="text-[11px] text-slate-400 leading-relaxed">
-              Google requires the <strong class="text-slate-200">same speaker</strong> as your source audio to read this exact consent statement:
-            </p>
-            <p class="text-[11px] text-cyan-200 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 italic">
-              "I am the owner of this voice and I consent to Google using this voice to create a synthetic voice model."
-            </p>
-            <div class="flex flex-wrap gap-2">
-              <button id="recordConsentBtn" class="flex-1 py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-100 transition">
-                Record Consent
-              </button>
-              <label class="cursor-pointer py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition">
-                Upload Consent
-                <input id="consentFileInput" type="file" accept="audio/*" class="hidden" />
-              </label>
-            </div>
-            <audio id="consentAudioPlayer" controls preload="auto" class="w-full hidden h-8"></audio>
-            <div class="flex gap-2">
-              <button id="createReplicatedVoiceBtn" class="flex-1 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-medium text-white transition disabled:opacity-50">
-                Create Replicated Voice
-              </button>
-              <button id="clearReplicatedVoiceBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">
-                Clear
-              </button>
-            </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2 text-xs text-slate-400">
@@ -291,12 +233,6 @@
           <label class="block text-xs text-slate-400 mb-1" for="ttsModelInput">Gemini TTS Model <span class="text-slate-500">(voice synthesis)</span></label>
           <input id="ttsModelInput" type="text" placeholder="gemini-3.8-flash-tts" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500" />
           <p class="text-[11px] text-slate-500 mt-1">Uses only your Gemini API key. Matches the closest voice from Gemini's 30 multilingual studio voices.</p>
-        </div>
-
-        <div>
-          <label class="block text-xs text-slate-400 mb-1" for="voicesEndpointInput">Voices API Endpoint <span class="text-slate-500">(for Design / Replication)</span></label>
-          <input id="voicesEndpointInput" type="text" placeholder="Paste official /v1beta/voices endpoint" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          <p class="text-[11px] text-slate-500 mt-1">Required only for Voice Design and Voice Replication. Stored locally in your browser.</p>
         </div>
       </div>
 
@@ -381,16 +317,7 @@
     let cachedTtsBlob = null;
     let translationAbortController = null;
     let translationCancelled = false;
-    let detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon', designPrompt: '' };
-    let consentBlob = null;
-    let consentObjectUrl = null;
-    let consentRecorder = null;
-    let consentStream = null;
-    let isRecordingConsent = false;
-    let designedVoiceId = localStorage.getItem('lv_designed_voice_id') || '';
-    let designedVoicePromptCached = localStorage.getItem('lv_designed_voice_prompt') || '';
-    let replicatedVoiceKey = localStorage.getItem('lv_replicated_voice_key') || '';
-    let replicatedVoiceExpiry = localStorage.getItem('lv_replicated_voice_expiry') || '';
+    let detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon' };
 
     function setStatus(msg, isError = false) {
       const bar = el('statusMsg');
@@ -431,302 +358,11 @@
       setStatus(`Selected Gemini voice: ${e.target.value}. Click "▶ Play Matched Voice" to preview.`);
     };
 
-    function getVoicesApiEndpoint(apiKey) {
-      const base = (localStorage.getItem('lv_voices_endpoint') || '').trim();
-      if (!base) {
-        throw new Error('Open API Settings and paste the official Gemini Voices API endpoint first.');
-      }
-      const sep = base.includes('?') ? '&' : '?';
-      return `${base}${sep}key=${encodeURIComponent(apiKey)}`;
-    }
-
-    function updateVoiceModeUI() {
-      const mode = el('voiceModeSelect').value;
-      localStorage.setItem('lv_voice_mode', mode);
-      el('prebuiltVoiceRow').classList.toggle('hidden', mode !== 'prebuilt');
-      el('voiceDesignPanel').classList.toggle('hidden', mode !== 'design');
-      el('voiceReplicatePanel').classList.toggle('hidden', mode !== 'replicate');
-      if (mode === 'design') {
-        el('voiceMatchMode').textContent = designedVoiceId ? 'Voice Design Ready' : 'Voice Design';
-      } else if (mode === 'replicate') {
-        el('voiceMatchMode').textContent = replicatedVoiceKey ? 'Replicated Voice Ready' : 'Voice Replication';
-      } else {
-        el('voiceMatchMode').textContent = 'Gemini TTS Match';
-      }
-      resetTtsCache();
-    }
-
-    function refreshCustomVoiceBadges() {
-      el('designedVoiceStatus').textContent = designedVoiceId
-        ? `Ready (${designedVoiceId.slice(0, 14)}...)`
-        : 'Not created yet';
-      el('designedVoiceStatus').className = designedVoiceId
-        ? 'text-[11px] text-emerald-400'
-        : 'text-[11px] text-slate-400';
-
-      if (replicatedVoiceKey) {
-        const expText = replicatedVoiceExpiry
-          ? ` • exp ${new Date(replicatedVoiceExpiry).toLocaleDateString()}`
-          : '';
-        el('replicatedVoiceStatus').textContent = `Ready${expText}`;
-        el('replicatedVoiceStatus').className = 'text-[11px] text-emerald-400';
-      } else {
-        el('replicatedVoiceStatus').textContent = consentBlob ? 'Consent clip loaded' : 'No consent clip yet';
-        el('replicatedVoiceStatus').className = 'text-[11px] text-slate-400';
-      }
-      if (designedVoicePromptCached && !el('designPromptInput').value) {
-        el('designPromptInput').value = designedVoicePromptCached;
-      }
-    }
-
-    const savedMode = localStorage.getItem('lv_voice_mode') || 'prebuilt';
-    el('voiceModeSelect').value = savedMode;
-    el('voiceModeSelect').onchange = updateVoiceModeUI;
-    refreshCustomVoiceBadges();
-    updateVoiceModeUI();
-
-    // Resample any audio Blob to 24 kHz mono 16-bit PCM WAV (optionally trimmed to maxSec)
-    async function blobToWav24k(blob, maxSec = 60) {
-      const arrayBuf = await blob.arrayBuffer();
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      try {
-        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-        const numCh = decoded.numberOfChannels;
-        const origRate = decoded.sampleRate;
-        const maxOrigLen = Math.min(decoded.length, Math.floor(origRate * maxSec));
-        const mono = new Float32Array(maxOrigLen);
-        for (let ch = 0; ch < numCh; ch++) {
-          const data = decoded.getChannelData(ch);
-          for (let i = 0; i < maxOrigLen; i++) mono[i] += data[i] / numCh;
-        }
-        const targetRate = 24000;
-        if (origRate === targetRate) return encodeFloat32ToWavBlob(mono, targetRate);
-        const ratio = origRate / targetRate;
-        const newLen = Math.round(maxOrigLen / ratio);
-        const out = new Float32Array(newLen);
-        for (let i = 0; i < newLen; i++) {
-          const srcIdx = i * ratio;
-          const idx0 = Math.floor(srcIdx);
-          const idx1 = Math.min(maxOrigLen - 1, idx0 + 1);
-          const frac = srcIdx - idx0;
-          out[i] = mono[idx0] * (1 - frac) + mono[idx1] * frac;
-        }
-        return encodeFloat32ToWavBlob(out, targetRate);
-      } finally {
-        await ctx.close().catch(() => {});
-      }
-    }
-
-    // Create Designed Voice (type: "prompted")
-    async function createDesignedVoice(apiKey, promptText) {
-      const cleanPrompt = promptText.trim();
-      if (!cleanPrompt) throw new Error('Enter a voice description first.');
-      if (designedVoiceId && designedVoicePromptCached === cleanPrompt) {
-        return designedVoiceId;
-      }
-      const endpoint = getVoicesApiEndpoint(apiKey);
-      setStatus('Creating custom designed voice with Gemini Voices API...');
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'prompted',
-          store: true,
-          display_name: `LinguaVoice_${Date.now()}`,
-          prompted: { input: cleanPrompt }
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error?.message || `Voice design failed (HTTP ${res.status})`);
-      }
-      const voiceId = data.id || data.name?.split('/').pop();
-      if (!voiceId) throw new Error('Voices API returned no voice ID.');
-      designedVoiceId = voiceId;
-      designedVoicePromptCached = cleanPrompt;
-      localStorage.setItem('lv_designed_voice_id', designedVoiceId);
-      localStorage.setItem('lv_designed_voice_prompt', designedVoicePromptCached);
-      resetTtsCache();
-      refreshCustomVoiceBadges();
-      updateVoiceModeUI();
-      return voiceId;
-    }
-
-    el('createDesignVoiceBtn').onclick = async () => {
-      const apiKey = localStorage.getItem('lv_gemini_key') || '';
-      if (!apiKey) { openSettings(); setStatus('Add your Gemini API key first.', true); return; }
-      const btn = el('createDesignVoiceBtn');
-      btn.disabled = true;
-      try {
-        const id = await createDesignedVoice(apiKey, el('designPromptInput').value);
-        setStatus(`Designed voice created (${id})! Click "▶ Play Matched Voice" to listen.`);
-      } catch (err) {
-        setStatus(`Voice Design error: ${err.message}`, true);
-      } finally {
-        btn.disabled = false;
-      }
-    };
-
-    el('clearDesignVoiceBtn').onclick = () => {
-      designedVoiceId = '';
-      designedVoicePromptCached = '';
-      localStorage.removeItem('lv_designed_voice_id');
-      localStorage.removeItem('lv_designed_voice_prompt');
-      el('designPromptInput').value = '';
-      resetTtsCache();
-      refreshCustomVoiceBadges();
-      updateVoiceModeUI();
-      setStatus('Designed voice cleared.');
-    };
-
-    // Consent audio record / upload
-    function attachConsentAudio(blob) {
-      consentBlob = blob;
-      if (consentObjectUrl) URL.revokeObjectURL(consentObjectUrl);
-      consentObjectUrl = URL.createObjectURL(blob);
-      const player = el('consentAudioPlayer');
-      player.src = consentObjectUrl;
-      player.load();
-      player.classList.remove('hidden');
-      refreshCustomVoiceBadges();
-    }
-
-    el('consentFileInput').onchange = e => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      attachConsentAudio(file);
-      setStatus(`Loaded consent clip "${file.name}".`);
-    };
-
-    el('recordConsentBtn').onclick = async () => {
-      const btn = el('recordConsentBtn');
-      if (!isRecordingConsent) {
-        try {
-          if (!navigator.mediaDevices?.getUserMedia) {
-            throw new Error('Microphone API unavailable. Use HTTPS or localhost.');
-          }
-          const chosenMicId = el('micSelect')?.value;
-          const constraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-          if (chosenMicId) constraints.deviceId = { exact: chosenMicId };
-          consentStream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
-          const chunks = [];
-          const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
-            .find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) || '';
-          consentRecorder = mimeType ? new MediaRecorder(consentStream, { mimeType }) : new MediaRecorder(consentStream);
-          consentRecorder.ondataavailable = ev => { if (ev.data?.size > 0) chunks.push(ev.data); };
-          consentRecorder.onstop = async () => {
-            consentStream?.getTracks().forEach(t => t.stop());
-            consentStream = null;
-            const raw = new Blob(chunks, { type: consentRecorder.mimeType || mimeType || 'audio/webm' });
-            if (!raw.size) {
-              setStatus('Consent recording was empty. Try speaking for 4–6 seconds.', true);
-              return;
-            }
-            try {
-              const wav = await blobToWav24k(raw, 25);
-              attachConsentAudio(wav);
-              setStatus('Consent statement recorded. Click "Create Replicated Voice".');
-            } catch {
-              attachConsentAudio(raw);
-              setStatus('Consent statement recorded. Click "Create Replicated Voice".');
-            }
-          };
-          consentRecorder.start(200);
-          isRecordingConsent = true;
-          btn.textContent = 'Stop Consent';
-          btn.classList.add('bg-rose-600', 'hover:bg-rose-500');
-          setStatus('Read the consent statement clearly, then click "Stop Consent".');
-        } catch (err) {
-          setStatus('Consent mic error: ' + err.message, true);
-        }
-      } else {
-        isRecordingConsent = false;
-        btn.textContent = 'Record Consent';
-        btn.classList.remove('bg-rose-600', 'hover:bg-rose-500');
-        if (consentRecorder && consentRecorder.state !== 'inactive') {
-          try { if (typeof consentRecorder.requestData === 'function') consentRecorder.requestData(); } catch {}
-          consentRecorder.stop();
-        }
-      }
-    };
-
-    // Create Replicated Voice (type: "replicated", store: false -> stateless voicekey_...)
-    el('createReplicatedVoiceBtn').onclick = async () => {
-      const apiKey = localStorage.getItem('lv_gemini_key') || '';
-      if (!apiKey) { openSettings(); setStatus('Add your Gemini API key first.', true); return; }
-      if (!recordedBlob) { setStatus('Record or upload your source audio first.', true); return; }
-      if (!consentBlob) { setStatus('Record or upload the consent statement from the same speaker first.', true); return; }
-
-      const btn = el('createReplicatedVoiceBtn');
-      btn.disabled = true;
-      btn.textContent = 'Creating...';
-      try {
-        const endpoint = getVoicesApiEndpoint(apiKey);
-        setStatus('Preparing 24 kHz WAV samples for voice replication...');
-        const [sourceWav, consentWav] = await Promise.all([
-          blobToWav24k(recordedBlob, 60),
-          blobToWav24k(consentBlob, 25)
-        ]);
-        const [sourceB64, consentB64] = await Promise.all([
-          blobToBase64(sourceWav),
-          blobToBase64(consentWav)
-        ]);
-
-        setStatus('Verifying consent and creating replicated voice with Gemini...');
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'replicated',
-            store: false,
-            replicated: {
-              source_audio: { mime_type: 'audio/wav', data: sourceB64 },
-              consent_audio: { mime_type: 'audio/wav', data: consentB64 }
-            }
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error?.message || `Voice replication failed (HTTP ${res.status})`);
-        }
-        const key = data.key || data.id;
-        if (!key) throw new Error('Voices API returned no replicated voice key or ID.');
-        replicatedVoiceKey = key;
-        replicatedVoiceExpiry = data.expire_time || '';
-        localStorage.setItem('lv_replicated_voice_key', replicatedVoiceKey);
-        localStorage.setItem('lv_replicated_voice_expiry', replicatedVoiceExpiry);
-        resetTtsCache();
-        refreshCustomVoiceBadges();
-        updateVoiceModeUI();
-        setStatus('Exact replicated voice created! Click "▶ Play Matched Voice" to hear the translation in your voice.');
-      } catch (err) {
-        setStatus(`Voice Replication error: ${err.message}`, true);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Create Replicated Voice';
-      }
-    };
-
-    el('clearReplicatedVoiceBtn').onclick = () => {
-      replicatedVoiceKey = '';
-      replicatedVoiceExpiry = '';
-      consentBlob = null;
-      localStorage.removeItem('lv_replicated_voice_key');
-      localStorage.removeItem('lv_replicated_voice_expiry');
-      el('consentAudioPlayer').classList.add('hidden');
-      el('consentAudioPlayer').removeAttribute('src');
-      resetTtsCache();
-      refreshCustomVoiceBadges();
-      updateVoiceModeUI();
-      setStatus('Replicated voice cleared.');
-    };
-
     // Settings Modal
     function openSettings() {
       el('geminiKeyInput').value = localStorage.getItem('lv_gemini_key') || '';
       el('modelInput').value = localStorage.getItem('lv_gemini_model') || DEFAULT_MODEL;
       el('ttsModelInput').value = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
-      el('voicesEndpointInput').value = localStorage.getItem('lv_voices_endpoint') || '';
       el('settingsModal').classList.remove('hidden');
     }
     function closeSettings() {
@@ -740,11 +376,9 @@
       const gKey = el('geminiKeyInput').value.trim();
       const model = el('modelInput').value.trim() || DEFAULT_MODEL;
       const ttsModel = el('ttsModelInput').value.trim() || DEFAULT_TTS_MODEL;
-      const voicesEndpoint = el('voicesEndpointInput').value.trim();
       localStorage.setItem('lv_gemini_key', gKey);
       localStorage.setItem('lv_gemini_model', model);
       localStorage.setItem('lv_gemini_tts_model', ttsModel);
-      localStorage.setItem('lv_voices_endpoint', voicesEndpoint);
       updateModelBadge(model);
       cachedTtsKey = null;
       cachedTtsBlob = null;
@@ -1414,7 +1048,7 @@
               '  "transcript": "complete verbatim transcript of this chunk",',
               '  "translation": "complete natural translation of this chunk",',
               isFirst
-                ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "short description", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "designPrompt": "2-sentence voice design description of speaker age, gender, pitch, warmth, timbre, accent, and pacing", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
+                ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "short description", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
                 : '  "voiceProfile": {}',
               '}',
               isFirst
@@ -1470,10 +1104,6 @@
               el('traitEnergy').textContent = vp.energy || 'moderate';
               el('traitVoice').textContent = vp.gender || 'neutral';
               el('traitTimbre').textContent = vp.timbre || 'neutral';
-              if (vp.designPrompt && typeof vp.designPrompt === 'string') {
-                detectedVoiceProfile.designPrompt = vp.designPrompt.trim();
-                el('designPromptInput').value = detectedVoiceProfile.designPrompt;
-              }
               if (typeof vp.suggestedPitch === 'number' && vp.suggestedPitch >= 0.5 && vp.suggestedPitch <= 1.8) {
                 el('pitchSlider').value = vp.suggestedPitch.toFixed(2);
                 el('pitchVal').textContent = vp.suggestedPitch.toFixed(2);
@@ -1639,14 +1269,10 @@
       return bytes;
     }
 
-    // Synthesize ONE text chunk via Gemini TTS (supports prebuilt names, voice_..., and voicekey_...)
+    // Synthesize ONE text chunk via Gemini TTS and return raw PCM16 + sampleRate
     async function requestSingleTtsChunk(apiKey, chunkText, voiceName, targetCode) {
       const primaryTts = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
       const ttsModels = [primaryTts, ...FALLBACK_TTS_MODELS.filter(m => m !== primaryTts)];
-      const isCustomVoice = /^(voice_|voicekey_)/.test(voiceName);
-      const voiceConfigObj = isCustomVoice
-        ? { voice: voiceName }
-        : { prebuiltVoiceConfig: { voiceName } };
       let lastErr = null;
       let inlineAudio = null;
       let usedModel = primaryTts;
@@ -1665,7 +1291,7 @@
                   responseModalities: ['AUDIO'],
                   speechConfig: {
                     languageCode: targetCode,
-                    voiceConfig: voiceConfigObj
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } }
                   }
                 }
               })
@@ -1692,7 +1318,7 @@
                   contents: [{ parts: [{ text: chunkText }] }],
                   generationConfig: {
                     responseModalities: ['AUDIO'],
-                    speechConfig: { voiceConfig: voiceConfigObj }
+                    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
                   }
                 })
               }
@@ -1783,12 +1409,7 @@
       dlBtn.href = clonedObjectUrl;
       dlBtn.classList.remove('hidden');
 
-      const badgeName = /^voicekey_/.test(voiceName)
-        ? 'Replicated Voice'
-        : /^voice_/.test(voiceName)
-          ? 'Designed Voice'
-          : voiceName;
-      el('voiceMatchMode').textContent = `Gemini TTS (${badgeName})`;
+      el('voiceMatchMode').textContent = `Gemini TTS (${voiceName})`;
       el('stopBtn').classList.remove('hidden');
       player.onended = () => {
         el('stopBtn').classList.add('hidden');
@@ -1810,40 +1431,12 @@
       const apiKey = localStorage.getItem('lv_gemini_key') || '';
       const targetLang = el('targetLang').value;
       const targetCode = langCodeMap[targetLang] || 'en-US';
-      const mode = el('voiceModeSelect').value || 'prebuilt';
-      const fallbackVoiceName = el('matchedVoiceSelect').value || detectedVoiceProfile.matchedGeminiVoice || 'Charon';
+      const voiceName = el('matchedVoiceSelect').value || detectedVoiceProfile.matchedGeminiVoice || 'Charon';
 
       if (apiKey) {
         el('playBtn').disabled = true;
         try {
-          let activeVoice = fallbackVoiceName;
-          if (mode === 'replicate') {
-            if (replicatedVoiceKey) {
-              activeVoice = replicatedVoiceKey;
-            } else {
-              setStatus('No replicated voice created yet — playing closest matched studio voice instead.', true);
-            }
-          } else if (mode === 'design') {
-            const promptText = el('designPromptInput').value.trim() || detectedVoiceProfile.designPrompt;
-            if (promptText) {
-              try {
-                activeVoice = await createDesignedVoice(apiKey, promptText);
-              } catch (designErr) {
-                setStatus(`Voice Design unavailable (${designErr.message}) — using "${fallbackVoiceName}".`, true);
-              }
-            }
-          }
-
-          try {
-            await speakWithGeminiTTS(apiKey, text, activeVoice, targetCode);
-          } catch (customErr) {
-            if (activeVoice !== fallbackVoiceName) {
-              setStatus(`Custom voice error (${customErr.message}) — falling back to "${fallbackVoiceName}".`, true);
-              await speakWithGeminiTTS(apiKey, text, fallbackVoiceName, targetCode);
-            } else {
-              throw customErr;
-            }
-          }
+          await speakWithGeminiTTS(apiKey, text, voiceName, targetCode);
           return;
         } catch (err) {
           setStatus(`Gemini TTS error (${err.message}) — falling back to browser voice.`, true);
