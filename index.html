@@ -966,13 +966,62 @@
         .replace(/\s*```$/i, '')
         .trim();
 
-      try {
-        return JSON.parse(cleaned);
-      } catch {
-        const match = cleaned.match(/\{[\s\S]*\}/);
-        if (match) return JSON.parse(match[0]);
-        throw new Error('Could not parse JSON from model response.');
+      const tryParse = s => {
+        try { return JSON.parse(s); } catch { return null; }
+      };
+
+      // 1. Direct parse
+      let parsed = tryParse(cleaned);
+      if (parsed) return parsed;
+
+      // 2. Extract outermost JSON object
+      const match = cleaned.match(/\{[\s\S]*\}/);
+      const candidate = match ? match[0] : cleaned;
+      parsed = tryParse(candidate);
+      if (parsed) return parsed;
+
+      // 3. Remove trailing commas before } or ] (common cause of "Expected double-quoted property name")
+      const noTrailingCommas = candidate.replace(/,\s*([}\]])/g, '$1');
+      parsed = tryParse(noTrailingCommas);
+      if (parsed) return parsed;
+
+      // 4. Escape raw newlines/tabs inside JSON string literals
+      let fixed = '';
+      let inStr = false;
+      let esc = false;
+      for (let i = 0; i < noTrailingCommas.length; i++) {
+        const ch = noTrailingCommas[i];
+        if (esc) { fixed += ch; esc = false; continue; }
+        if (ch === '\\') { fixed += ch; esc = true; continue; }
+        if (ch === '"') { inStr = !inStr; fixed += ch; continue; }
+        if (inStr && ch === '\n') { fixed += '\\n'; continue; }
+        if (inStr && ch === '\r') { fixed += '\\r'; continue; }
+        if (inStr && ch === '\t') { fixed += '\\t'; continue; }
+        fixed += ch;
       }
+      parsed = tryParse(fixed);
+      if (parsed) return parsed;
+
+      // 5. Fallback: extract transcript & translation directly even if quotes/braces are malformed
+      const extractField = (src, key, nextKeys) => {
+        const nextPattern = nextKeys.map(k => `"${k}"\s*:`).join('|');
+        const re = new RegExp(`"${key}"\\s*:\\s*"([\\s\\S]*?)"\\s*(?:,\\s*(?:${nextPattern})|\\})`);
+        const m = src.match(re);
+        if (!m) return '';
+        return m[1]
+          .replace(/\\n/g, '\n')
+          .replace(/\\"/g, '"')
+          .replace(/\\\\/g, '\\')
+          .trim();
+      };
+
+      const transcript = extractField(noTrailingCommas, 'transcript', ['translation', 'voiceProfile']);
+      const translation = extractField(noTrailingCommas, 'translation', ['voiceProfile']);
+      if (transcript || translation) {
+        return { transcript, translation, voiceProfile: {} };
+      }
+
+      throw new Error('Could not parse JSON from model response.');
     }
 
     // Translate & Match Voice (automatically chunks long audio so the ENTIRE file is translated)
@@ -1067,7 +1116,31 @@
                   { inlineData: { mimeType: cleanMime, data: base64Audio } }
                 ]
               }],
-              generationConfig: { responseMimeType: 'application/json' }
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: 'OBJECT',
+                  properties: {
+                    transcript: { type: 'STRING' },
+                    translation: { type: 'STRING' },
+                    voiceProfile: {
+                      type: 'OBJECT',
+                      properties: {
+                        pitch: { type: 'STRING' },
+                        pace: { type: 'STRING' },
+                        tone: { type: 'STRING' },
+                        energy: { type: 'STRING' },
+                        gender: { type: 'STRING' },
+                        timbre: { type: 'STRING' },
+                        matchedGeminiVoice: { type: 'STRING' },
+                        suggestedPitch: { type: 'NUMBER' },
+                        suggestedRate: { type: 'NUMBER' }
+                      }
+                    }
+                  },
+                  required: ['transcript', 'translation']
+                }
+              }
             }, signal);
             usedModel = model;
 
