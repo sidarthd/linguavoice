@@ -1101,8 +1101,9 @@
                 : '  "voiceProfile": {}',
               '}',
               isFirst
-                ? 'Choose matchedGeminiVoice that best matches the speaker gender, pitch, warmth, and energy from:\n' +
-                  GEMINI_VOICES.map(v => `${v.name} (${v.gender}, ${v.pitch}, ${v.style})`).join('; ')
+                ? 'CRITICAL GENDER RULE: Carefully listen to the source speaker voice and set voiceProfile.gender to "male" or "female". If the speaker is male, choose matchedGeminiVoice ONLY from the MALE list. If the speaker is female, choose matchedGeminiVoice ONLY from the FEMALE list.\n' +
+                  'MALE voices: ' + GEMINI_VOICES.filter(v => v.gender === 'male').map(v => `${v.name} (${v.pitch}, ${v.style})`).join('; ') + '\n' +
+                  'FEMALE voices: ' + GEMINI_VOICES.filter(v => v.gender === 'female').map(v => `${v.name} (${v.pitch}, ${v.style})`).join('; ')
                 : ''
             ].filter(Boolean).join('\n');
 
@@ -1158,19 +1159,45 @@
 
             if (isFirst && parsed.voiceProfile) {
               const vp = parsed.voiceProfile;
-              const validVoiceNames = GEMINI_VOICES.map(v => v.name);
-              let pickedVoice = validVoiceNames.find(n => n.toLowerCase() === String(vp.matchedGeminiVoice || '').toLowerCase());
-              if (!pickedVoice) {
-                pickedVoice = (vp.gender || '').toLowerCase() === 'female' ? 'Sulafat' : 'Charon';
+              const rawGender = String(vp.gender || '').trim().toLowerCase();
+              const pitch = String(vp.pitch || 'medium').trim().toLowerCase();
+              const candidateObj = GEMINI_VOICES.find(
+                v => v.name.toLowerCase() === String(vp.matchedGeminiVoice || '').trim().toLowerCase()
+              );
+
+              // Normalize detected gender (fallback to candidate voice's gender only if model returned neutral/empty)
+              let detectedGender = rawGender.startsWith('f') || rawGender === 'woman'
+                ? 'female'
+                : rawGender.startsWith('m') || rawGender === 'man'
+                  ? 'male'
+                  : (candidateObj ? candidateObj.gender : 'neutral');
+
+              let pickedObj = candidateObj;
+              if (detectedGender === 'male' || detectedGender === 'female') {
+                if (!pickedObj || pickedObj.gender !== detectedGender) {
+                  // Enforce strict same-gender voice selection based on pitch
+                  const fallbackName = detectedGender === 'female'
+                    ? (pitch === 'high' ? 'Zephyr' : pitch === 'low' ? 'Gacrux' : 'Sulafat')
+                    : (pitch === 'low' ? 'Charon' : pitch === 'high' ? 'Puck' : 'Orus');
+                  pickedObj = GEMINI_VOICES.find(v => v.name === fallbackName)
+                    || GEMINI_VOICES.find(v => v.gender === detectedGender);
+                }
+              } else if (!pickedObj) {
+                pickedObj = GEMINI_VOICES.find(v => v.name === 'Charon');
               }
+
+              const pickedVoice = pickedObj.name;
               detectedVoiceProfile = {
-                gender: (vp.gender || 'neutral').toLowerCase(),
+                gender: detectedGender,
                 timbre: (vp.timbre || 'neutral').toLowerCase(),
-                pitch: (vp.pitch || 'medium').toLowerCase(),
+                pitch,
                 energy: (vp.energy || 'moderate').toLowerCase(),
                 matchedGeminiVoice: pickedVoice
               };
               el('matchedVoiceSelect').value = pickedVoice;
+              el('voiceMatchMode').textContent = detectedGender === 'male' || detectedGender === 'female'
+                ? `Matched ${detectedGender} voice`
+                : 'Gemini TTS Match';
               el('traitPitch').textContent = vp.pitch || 'medium';
               el('traitPace').textContent = vp.pace || 'normal';
               el('traitTone').textContent = vp.tone || 'neutral';
@@ -1292,11 +1319,11 @@
         else continue;
 
         if (genderHint === 'male') {
-          if (maleHints.test(vName)) score += 25;
-          if (femaleHints.test(vName)) score -= 15;
+          if (maleHints.test(vName)) score += 40;
+          if (femaleHints.test(vName)) score -= 100;
         } else if (genderHint === 'female') {
-          if (femaleHints.test(vName)) score += 25;
-          if (maleHints.test(vName)) score -= 15;
+          if (femaleHints.test(vName)) score += 40;
+          if (maleHints.test(vName)) score -= 100;
         }
 
         if (/enhanced|premium|natural|neural|siri/i.test(vName)) score += 10;
