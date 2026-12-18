@@ -120,8 +120,11 @@
             </svg>
           </button>
           <p id="recordStatus" class="text-xs text-slate-400 mt-3">Click to record your voice</p>
+          <div id="micSelectWrap" class="w-full mt-2 hidden">
+            <select id="micSelect" title="Select microphone" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"></select>
+          </div>
           <canvas id="visualizer" width="360" height="40" class="w-full h-10 mt-3 rounded bg-slate-900/50 hidden"></canvas>
-          <audio id="sourceAudioPlayer" controls class="w-full mt-3 hidden h-9"></audio>
+          <audio id="sourceAudioPlayer" controls preload="auto" class="w-full mt-3 hidden h-9"></audio>
           <p id="recordingMeta" class="text-[11px] text-slate-500 mt-1 hidden"></p>
         </div>
 
@@ -465,33 +468,111 @@
       cachedTtsBlob = null;
     }
 
-    function attachSourceAudio(blob, label) {
+    async function populateMicList(selectedId) {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const mics = devices.filter(d => d.kind === 'audioinput');
+        const sel = el('micSelect');
+        if (!mics.length) return;
+        sel.innerHTML = '';
+        mics.forEach((m, i) => {
+          const opt = document.createElement('option');
+          opt.value = m.deviceId;
+          opt.textContent = m.label || `Microphone ${i + 1}`;
+          sel.appendChild(opt);
+        });
+        if (selectedId && mics.some(m => m.deviceId === selectedId)) {
+          sel.value = selectedId;
+        }
+        el('micSelectWrap').classList.remove('hidden');
+      } catch (err) {
+        console.warn('Could not list microphones:', err);
+      }
+    }
+    populateMicList();
+
+    function attachSourceAudio(blob, label, extraNote = '') {
       resetTtsCache();
       if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
       activeObjectUrl = URL.createObjectURL(blob);
       const player = el('sourceAudioPlayer');
       player.muted = false;
       player.volume = 1;
+      player.onerror = () => {
+        const code = player.error?.code;
+        setStatus(`Recorded audio playback error (code ${code || 'unknown'}). Try re-recording or uploading a WAV/MP3 file.`, true);
+      };
       player.src = activeObjectUrl;
-      player.load();
       player.classList.remove('hidden');
+      player.load();
 
       const kb = (blob.size / 1024).toFixed(1);
       const meta = el('recordingMeta');
-      meta.textContent = `${label} • ${kb} KB (${blob.type || 'audio'})`;
+      meta.textContent = `${label} • ${kb} KB (${blob.type || 'audio'})${extraNote ? ' • ' + extraNote : ''}`;
       meta.classList.remove('hidden');
     }
 
-    // Recording with MIME fallback and empty-blob guard
+    // Resume AudioContext if browser started it suspended
+    async function ensureVisualizerRunning(stream) {
+      startVisualizer(stream);
+      if (audioCtx && audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+    }
+
+    // Measure peak amplitude of a Blob and convert recorded WebM/MP4 to clean PCM WAV for reliable playback
+    async function normalizeRecordingToWav(blob) {
+      const arrayBuf = await blob.arrayBuffer();
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+        const numCh = decoded.numberOfChannels;
+        const len = decoded.length;
+        const mono = new Float32Array(len);
+        let peak = 0;
+        for (let ch = 0; ch < numCh; ch++) {
+          const data = decoded.getChannelData(ch);
+          for (let i = 0; i < len; i++) {
+            const sample = data[i] / numCh;
+            mono[i] += sample;
+          }
+        }
+        for (let i = 0; i < len; i++) {
+          const abs = Math.abs(mono[i]);
+          if (abs > peak) peak = abs;
+        }
+        const wavBlob = encodeFloat32ToWavBlob(mono, decoded.sampleRate);
+        return { wavBlob, duration: decoded.duration, peak };
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+
+    // Recording with mic selection, clean WAV conversion & silence diagnostics
+    let activeMicLabel = '';
     el('recordBtn').onclick = async () => {
       if (!isRecording) {
         try {
           if (!navigator.mediaDevices?.getUserMedia) {
-            throw new Error('Microphone API unavailable. Open via http://localhost:8000.');
+            throw new Error('Microphone API unavailable. Open via http://localhost:8000 or HTTPS.');
           }
-          audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          audioChunks = [];
+          const chosenMicId = el('micSelect').value;
+          const audioConstraints = {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          };
+          if (chosenMicId) {
+            audioConstraints.deviceId = { exact: chosenMicId };
+          }
+          audioStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+          const activeTrack = audioStream.getAudioTracks()[0];
+          activeMicLabel = activeTrack?.label || 'Default microphone';
+          const settings = activeTrack?.getSettings?.() || {};
+          populateMicList(settings.deviceId || chosenMicId);
 
+          audioChunks = [];
           const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
             .find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) || '';
 
@@ -503,30 +584,47 @@
             if (e.data && e.data.size > 0) audioChunks.push(e.data);
           };
 
-          mediaRecorder.onstop = () => {
+          mediaRecorder.onstop = async () => {
             const blobType = mediaRecorder.mimeType || mimeType || 'audio/webm';
-            recordedBlob = new Blob(audioChunks, { type: blobType });
+            const rawBlob = new Blob(audioChunks, { type: blobType });
             audioStream?.getTracks().forEach(t => t.stop());
             audioStream = null;
             stopVisualizer();
 
-            if (!recordedBlob.size) {
-              setStatus('Recording was empty. Speak for 2–3 seconds and check your macOS microphone input.', true);
+            if (!rawBlob.size) {
+              setStatus(`Recording was empty from "${activeMicLabel}". Speak for 2–3 seconds and check your microphone.`, true);
               el('recordStatus').textContent = 'No audio captured — try again';
               return;
             }
 
-            attachSourceAudio(recordedBlob, 'Recorded clip');
-            el('recordStatus').textContent = 'Recording saved. Click to record again.';
-            setStatus(`Captured ${(recordedBlob.size / 1024).toFixed(1)} KB of audio.`);
+            try {
+              const { wavBlob, duration, peak } = await normalizeRecordingToWav(rawBlob);
+              recordedBlob = wavBlob;
+              const peakPct = Math.min(100, Math.round(peak * 100));
+              if (peak < 0.005) {
+                attachSourceAudio(wavBlob, 'Recorded clip', `${duration.toFixed(1)}s • silent (${peakPct}% peak)`);
+                el('recordStatus').textContent = `Warning: silence captured from ${activeMicLabel}`;
+                setStatus(`Recorded ${duration.toFixed(1)}s of near-silence from "${activeMicLabel}" (peak ${peakPct}%). Switch the microphone dropdown or check System Settings → Sound → Input.`, true);
+              } else {
+                attachSourceAudio(wavBlob, 'Recorded clip', `${duration.toFixed(1)}s • peak ${peakPct}%`);
+                el('recordStatus').textContent = `Saved ${duration.toFixed(1)}s from ${activeMicLabel}`;
+                setStatus(`Captured ${duration.toFixed(1)}s of audio from "${activeMicLabel}" (peak level ${peakPct}%). Press Play to listen.`);
+              }
+            } catch (normErr) {
+              console.warn('WAV conversion failed, using raw blob:', normErr);
+              recordedBlob = rawBlob;
+              attachSourceAudio(rawBlob, 'Recorded clip', activeMicLabel);
+              el('recordStatus').textContent = `Recording saved from ${activeMicLabel}`;
+              setStatus(`Captured ${(rawBlob.size / 1024).toFixed(1)} KB from "${activeMicLabel}".`);
+            }
           };
 
           mediaRecorder.start(200);
           isRecording = true;
           el('recordRing').classList.remove('hidden');
-          el('recordStatus').textContent = 'Recording... click again to stop';
-          startVisualizer(audioStream);
-          setStatus('Recording microphone input...');
+          el('recordStatus').textContent = `Recording from ${activeMicLabel}... click to stop`;
+          await ensureVisualizerRunning(audioStream);
+          setStatus(`Recording from "${activeMicLabel}"... watch the level bars move while speaking.`);
         } catch (err) {
           setStatus('Microphone error: ' + err.message, true);
         }
@@ -534,12 +632,15 @@
         isRecording = false;
         el('recordRing').classList.add('hidden');
         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          try {
+            if (typeof mediaRecorder.requestData === 'function') mediaRecorder.requestData();
+          } catch {}
           mediaRecorder.stop();
         }
       }
     };
 
-    // File upload
+        // File upload
     el('audioFileInput').onchange = e => {
       const file = e.target.files?.[0];
       if (!file) return;
