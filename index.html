@@ -131,9 +131,14 @@
           <textarea id="sourceText" rows="4" placeholder="Record audio, upload a file, or type text here..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
         </div>
 
-        <button id="translateBtn" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 font-semibold text-sm shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
-          Translate &amp; Match Voice
-        </button>
+        <div class="flex gap-2">
+          <button id="translateBtn" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 font-semibold text-sm shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
+            Translate &amp; Match Voice
+          </button>
+          <button id="cancelTranslateBtn" class="hidden px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 font-semibold text-sm text-white shadow-lg transition shrink-0">
+            Cancel
+          </button>
+        </div>
       </div>
 
       <!-- Right: Translated Output & Voice Profile -->
@@ -307,6 +312,8 @@
     let availableVoices = [];
     let cachedTtsKey = null;
     let cachedTtsBlob = null;
+    let translationAbortController = null;
+    let translationCancelled = false;
     let detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon' };
 
     function setStatus(msg, isError = false) {
@@ -744,8 +751,26 @@
       });
     }
 
+    function abortableSleep(ms, signal) {
+      return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+
     // Gemini API call with retry, exponential backoff & fallback models
-    async function callGeminiWithRetry(apiKey, payload) {
+    async function callGeminiWithRetry(apiKey, payload, signal) {
       const primary = localStorage.getItem('lv_gemini_model') || DEFAULT_MODEL;
       const models = [primary, ...FALLBACK_MODELS.filter(m => m !== primary)];
       let lastError = null;
@@ -759,7 +784,8 @@
               {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
+                signal
               }
             );
 
@@ -791,15 +817,16 @@
             if (attempt < 2) {
               const waitMs = 1500 * Math.pow(2, attempt); // 1.5s, 3s
               setStatus(`${model} is busy (${res.status}) — retrying in ${(waitMs / 1000).toFixed(1)}s...`);
-              await new Promise(r => setTimeout(r, waitMs));
+              await abortableSleep(waitMs, signal);
             } else {
               setStatus(`${model} stayed busy — trying backup model...`);
             }
           } catch (err) {
+            if (err.name === 'AbortError') throw err;
             if (err.name === 'TypeError') {
               lastError = new Error('Network error contacting Gemini API.');
               if (attempt < 2) {
-                await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+                await abortableSleep(1500 * (attempt + 1), signal);
                 continue;
               }
             } else {
@@ -865,10 +892,20 @@
       const srcLang = el('sourceLang').value;
       const tgtLang = el('targetLang').value;
       const btn = el('translateBtn');
+      const cancelBtn = el('cancelTranslateBtn');
+      translationCancelled = false;
+      translationAbortController = new AbortController();
+      const signal = translationAbortController.signal;
+
       btn.disabled = true;
       btn.textContent = 'Translating...';
+      cancelBtn.classList.remove('hidden');
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = 'Cancel';
       resetTtsCache();
       el('downloadAudioBtn').classList.add('hidden');
+      let completedParts = 0;
+      let totalParts = 1;
 
       try {
         // Case A: Audio input (recorded or uploaded) -> chunk if > 50s so nothing is skipped/summarized
@@ -885,7 +922,11 @@
           const allTranslations = [];
           let usedModel = '';
 
+          totalParts = chunks.length;
           for (let i = 0; i < chunks.length; i++) {
+            if (translationCancelled || signal.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
             const chunk = chunks[i];
             const label = chunks.length > 1
               ? `part ${i + 1}/${chunks.length} (${formatMMSS(chunk.startSec)}–${formatMMSS(chunk.endSec)})`
@@ -926,7 +967,7 @@
                 ]
               }],
               generationConfig: { responseMimeType: 'application/json' }
-            });
+            }, signal);
             usedModel = model;
 
             const parsed = extractJsonPayload(data);
@@ -935,6 +976,7 @@
 
             if (chunkTranscript) allTranscripts.push(chunkTranscript);
             if (chunkTranslation) allTranslations.push(chunkTranslation);
+            completedParts = i + 1;
 
             // Live progressive update so user sees the entire file filling in
             el('sourceText').value = allTranscripts.join('\n\n');
@@ -993,7 +1035,7 @@
         const { data, model } = await callGeminiWithRetry(apiKey, {
           contents: [{ parts: [{ text: instruction }, { text: `Source text:\n${manualText}` }] }],
           generationConfig: { responseMimeType: 'application/json' }
-        });
+        }, signal);
         const parsed = extractJsonPayload(data);
         const translation = (parsed.translation || '').trim();
         el('sourceText').value = parsed.transcript || manualText;
@@ -1004,11 +1046,31 @@
         }
         setStatus(`Translation complete via ${model}! Click "▶ Play Matched Voice" to listen.`);
       } catch (err) {
-        setStatus('Error: ' + err.message, true);
+        if (err.name === 'AbortError' || translationCancelled) {
+          const note = totalParts > 1 && completedParts > 0
+            ? ` (kept ${completedParts}/${totalParts} completed parts).`
+            : '.';
+          setStatus(`Translation cancelled${note}`);
+        } else {
+          setStatus('Error: ' + err.message, true);
+        }
       } finally {
+        translationAbortController = null;
+        translationCancelled = false;
         btn.disabled = false;
         btn.textContent = 'Translate & Match Voice';
+        cancelBtn.classList.add('hidden');
       }
+    };
+
+    // Cancel ongoing translation
+    el('cancelTranslateBtn').onclick = () => {
+      if (!translationAbortController) return;
+      translationCancelled = true;
+      el('cancelTranslateBtn').disabled = true;
+      el('cancelTranslateBtn').textContent = 'Cancelling...';
+      setStatus('Cancelling translation...');
+      translationAbortController.abort();
     };
 
     // Copy translated text
