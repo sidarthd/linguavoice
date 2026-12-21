@@ -219,8 +219,9 @@
 
       <div class="space-y-3">
         <div>
-          <label class="block text-xs text-slate-400 mb-1" for="geminiKeyInput">Gemini API Key <span class="text-rose-400">*</span></label>
-          <input id="geminiKeyInput" type="password" placeholder="AIza..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <label class="block text-xs text-slate-400 mb-1" for="geminiKeyInput">Gemini API Key <span id="geminiKeyHint" class="text-rose-400">*</span></label>
+          <input id="geminiKeyInput" type="password" placeholder="AIza... (optional if configured on server)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <p id="serverKeyNote" class="hidden text-[11px] text-emerald-400 mt-1">Server API key is active — users do not need to enter a key.</p>
         </div>
 
         <div>
@@ -428,10 +429,52 @@
     if (/gemini-2\.5-/i.test(savedTtsModel)) {
       localStorage.setItem('lv_gemini_tts_model', DEFAULT_TTS_MODEL);
     }
+    let serverHasKey = false;
+
+    async function loadServerConfig() {
+      try {
+        const res = await fetch('/api/config', { cache: 'no-store' });
+        if (!res.ok) return;
+        const cfg = await res.json();
+        serverHasKey = Boolean(cfg.hasServerKey);
+        if (serverHasKey) {
+          el('geminiKeyHint').textContent = '(saved on server)';
+          el('geminiKeyHint').className = 'text-emerald-400';
+          el('serverKeyNote').classList.remove('hidden');
+          setStatus('Ready. Record audio, upload a file, or enter text to translate.');
+        }
+      } catch {
+        // Standalone file / static hosting mode
+      }
+    }
+
+    async function fetchGeminiGenerate(model, apiKey, payload, signal) {
+      if (serverHasKey || !apiKey) {
+        const headers = { 'Content-Type': 'application/json' };
+        if (apiKey) headers['X-Gemini-Key'] = apiKey;
+        return fetch('/api/gemini', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ model, payload }),
+          signal
+        });
+      }
+      return fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal
+        }
+      );
+    }
+
     updateModelBadge(savedModel);
     if (localStorage.getItem('lv_gemini_key')) {
       setStatus('Ready. Record audio, upload a file, or enter text to translate.');
     }
+    loadServerConfig();
 
     // Language swap
     el('swapLangsBtn').onclick = () => {
@@ -911,15 +954,7 @@
         updateModelBadge(model);
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const res = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-                signal
-              }
-            );
+            const res = await fetchGeminiGenerate(model, apiKey, payload, signal);
 
             const data = await res.json().catch(() => ({}));
             if (res.ok) {
@@ -1058,9 +1093,9 @@
     // Translate & Match Voice (automatically chunks long audio so the ENTIRE file is translated)
     el('translateBtn').onclick = async () => {
       const apiKey = localStorage.getItem('lv_gemini_key') || '';
-      if (!apiKey) {
+      if (!apiKey && !serverHasKey) {
         openSettings();
-        setStatus('Please add your Gemini API key first.', true);
+        setStatus('Please add your Gemini API key first (or set GEMINI_API_KEY on Render).', true);
         return;
       }
 
@@ -1429,23 +1464,16 @@
       for (const model of ttsModels) {
         usedModel = model;
         for (let attempt = 0; attempt < 3; attempt++) {
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: chunkText }] }],
-                generationConfig: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    languageCode: targetCode,
-                    voiceConfig: buildVoiceConfig()
-                  }
-                }
-              })
+          const res = await fetchGeminiGenerate(model, apiKey, {
+            contents: [{ parts: [{ text: chunkText }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                languageCode: targetCode,
+                voiceConfig: buildVoiceConfig()
+              }
             }
-          );
+          });
 
           const data = await res.json().catch(() => ({}));
           if (res.ok) {
@@ -1458,20 +1486,13 @@
 
           const msg = data.error?.message || `HTTP ${res.status}`;
           if (/languageCode/i.test(msg)) {
-            const retryRes = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contents: [{ parts: [{ text: chunkText }] }],
-                  generationConfig: {
-                    responseModalities: ['AUDIO'],
-                    speechConfig: { voiceConfig: buildVoiceConfig() }
-                  }
-                })
+            const retryRes = await fetchGeminiGenerate(model, apiKey, {
+              contents: [{ parts: [{ text: chunkText }] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: buildVoiceConfig() }
               }
-            );
+            });
             const retryData = await retryRes.json().catch(() => ({}));
             if (retryRes.ok) {
               const parts = retryData.candidates?.[0]?.content?.parts || [];
@@ -1583,7 +1604,7 @@
       const targetCode = langCodeMap[targetLang] || 'en-US';
       const voiceName = el('matchedVoiceSelect').value || detectedVoiceProfile.matchedGeminiVoice || 'Charon';
 
-      if (apiKey) {
+      if (apiKey || serverHasKey) {
         el('playBtn').disabled = true;
         try {
           await speakWithGeminiTTS(apiKey, text, voiceName, targetCode);
