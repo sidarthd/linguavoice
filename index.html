@@ -172,12 +172,12 @@
           </div>
 
           <div class="grid grid-cols-2 gap-2 text-xs text-slate-400">
-            <div>Pitch: <span id="traitPitch" class="text-slate-200">—</span></div>
-            <div>Pace: <span id="traitPace" class="text-slate-200">—</span></div>
-            <div>Tone: <span id="traitTone" class="text-slate-200">—</span></div>
-            <div>Energy: <span id="traitEnergy" class="text-slate-200">—</span></div>
-            <div>Voice: <span id="traitVoice" class="text-slate-200">—</span></div>
-            <div>Timbre: <span id="traitTimbre" class="text-slate-200">—</span></div>
+            <div class="truncate">Pitch: <span id="traitPitch" class="text-slate-200">—</span></div>
+            <div class="truncate">Pace: <span id="traitPace" class="text-slate-200">—</span></div>
+            <div class="truncate">Tone: <span id="traitTone" class="text-slate-200">—</span></div>
+            <div class="truncate">Energy: <span id="traitEnergy" class="text-slate-200">—</span></div>
+            <div class="truncate">Voice: <span id="traitVoice" class="text-slate-200">—</span></div>
+            <div class="truncate">Timbre: <span id="traitTimbre" class="text-slate-200">—</span></div>
           </div>
 
           <div class="space-y-2 pt-2 border-t border-slate-800/80">
@@ -1097,7 +1097,7 @@
               '  "transcript": "complete verbatim transcript of this chunk",',
               '  "translation": "complete natural translation of this chunk",',
               isFirst
-                ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "short description", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
+                ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "single word only (neutral, friendly, warm, calm, confident, energetic, enthusiastic, professional, serious, cheerful, casual, or gentle)", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
                 : '  "voiceProfile": {}',
               '}',
               isFirst
@@ -1127,12 +1127,12 @@
                     voiceProfile: {
                       type: 'OBJECT',
                       properties: {
-                        pitch: { type: 'STRING' },
-                        pace: { type: 'STRING' },
-                        tone: { type: 'STRING' },
-                        energy: { type: 'STRING' },
-                        gender: { type: 'STRING' },
-                        timbre: { type: 'STRING' },
+                        pitch: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+                        pace: { type: 'STRING', enum: ['slow', 'normal', 'fast'] },
+                        tone: { type: 'STRING', enum: ['neutral', 'friendly', 'warm', 'calm', 'confident', 'energetic', 'enthusiastic', 'professional', 'serious', 'cheerful', 'casual', 'gentle'] },
+                        energy: { type: 'STRING', enum: ['calm', 'moderate', 'expressive'] },
+                        gender: { type: 'STRING', enum: ['male', 'female', 'neutral'] },
+                        timbre: { type: 'STRING', enum: ['warm', 'bright', 'deep', 'soft', 'crisp', 'neutral'] },
                         matchedGeminiVoice: { type: 'STRING' },
                         suggestedPitch: { type: 'NUMBER' },
                         suggestedRate: { type: 'NUMBER' }
@@ -1187,23 +1187,33 @@
               }
 
               const pickedVoice = pickedObj.name;
+              const sanitizeTrait = (val, fallback, maxLen = 20) => {
+                const clean = String(val || '')
+                  .replace(/\b(gender|matchedgeminivoice|suggestedpitch|suggestedrate|energy|timbre|pitch|pace)\b[\s:=].*$/i, '')
+                  .split(/[.,;:\n]/)[0]
+                  .replace(/^(tone|voice|pitch|pace|energy|timbre)\s*[:\-]?\s*/i, '')
+                  .trim();
+                if (!clean || clean.length > maxLen || clean.split(/\s+/).length > 2) return fallback;
+                return clean.toLowerCase();
+              };
+
               detectedVoiceProfile = {
                 gender: detectedGender,
-                timbre: (vp.timbre || 'neutral').toLowerCase(),
-                pitch,
-                energy: (vp.energy || 'moderate').toLowerCase(),
+                timbre: sanitizeTrait(vp.timbre, 'neutral'),
+                pitch: sanitizeTrait(pitch, 'medium'),
+                energy: sanitizeTrait(vp.energy, 'moderate'),
                 matchedGeminiVoice: pickedVoice
               };
               el('matchedVoiceSelect').value = pickedVoice;
               el('voiceMatchMode').textContent = detectedGender === 'male' || detectedGender === 'female'
                 ? `Matched ${detectedGender} voice`
                 : 'Gemini TTS Match';
-              el('traitPitch').textContent = vp.pitch || 'medium';
-              el('traitPace').textContent = vp.pace || 'normal';
-              el('traitTone').textContent = vp.tone || 'neutral';
-              el('traitEnergy').textContent = vp.energy || 'moderate';
-              el('traitVoice').textContent = vp.gender || 'neutral';
-              el('traitTimbre').textContent = vp.timbre || 'neutral';
+              el('traitPitch').textContent = sanitizeTrait(vp.pitch, 'medium');
+              el('traitPace').textContent = sanitizeTrait(vp.pace, 'normal');
+              el('traitTone').textContent = sanitizeTrait(vp.tone, 'neutral');
+              el('traitEnergy').textContent = sanitizeTrait(vp.energy, 'moderate');
+              el('traitVoice').textContent = detectedGender;
+              el('traitTimbre').textContent = sanitizeTrait(vp.timbre, 'neutral');
               if (typeof vp.suggestedPitch === 'number' && vp.suggestedPitch >= 0.5 && vp.suggestedPitch <= 1.8) {
                 el('pitchSlider').value = vp.suggestedPitch.toFixed(2);
                 el('pitchVal').textContent = vp.suggestedPitch.toFixed(2);
