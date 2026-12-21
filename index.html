@@ -169,6 +169,8 @@
             <select id="matchedVoiceSelect" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
               <option value="">Auto-matched from source audio</option>
             </select>
+            <button id="forceMaleBtn" type="button" title="Switch to deep male voice (Orus)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 border border-slate-700 text-[11px] text-slate-200 transition shrink-0">Male</button>
+            <button id="forceFemaleBtn" type="button" title="Switch to female voice (Sulafat)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-pink-600 border border-slate-700 text-[11px] text-slate-200 transition shrink-0">Female</button>
           </div>
 
           <div class="grid grid-cols-2 gap-2 text-xs text-slate-400">
@@ -370,12 +372,26 @@
 
     el('matchedVoiceSelect').onchange = e => {
       detectedVoiceProfile.matchedGeminiVoice = e.target.value;
+      const chosenObj = GEMINI_VOICES.find(v => v.name === e.target.value);
+      if (chosenObj) detectedVoiceProfile.gender = chosenObj.gender;
       cachedTtsKey = null;
       cachedTtsBlob = null;
       const isCustom = /^voice(key)?_/i.test(e.target.value);
       el('voiceMatchMode').textContent = isCustom ? 'Custom Replicated Voice' : 'Gemini TTS Match';
       setStatus(`Selected ${isCustom ? 'custom replicated' : 'Gemini'} voice. Click "▶ Play Matched Voice" to preview.`);
     };
+
+    function lockVoiceGender(targetGender, voiceName) {
+      detectedVoiceProfile.gender = targetGender;
+      detectedVoiceProfile.matchedGeminiVoice = voiceName;
+      el('matchedVoiceSelect').value = voiceName;
+      el('voiceMatchMode').textContent = `Locked ${targetGender} voice`;
+      el('traitVoice').textContent = `${targetGender} (locked)`;
+      resetTtsCache();
+      setStatus(`Locked output to ${targetGender} voice (${voiceName}). Click "▶ Play Matched Voice" to regenerate.`);
+    }
+    el('forceMaleBtn').onclick = () => lockVoiceGender('male', 'Orus');
+    el('forceFemaleBtn').onclick = () => lockVoiceGender('female', 'Sulafat');
 
     // Settings Modal
     function openSettings() {
@@ -1090,7 +1106,7 @@
       throw new Error('Could not parse JSON from model response.');
     }
 
-    // Objective acoustic pitch (median F0 Hz via autocorrelation) to cross-check speaker gender
+    // Objective acoustic pitch (median F0 Hz via autocorrelation with octave-error / sub-harmonic check)
     async function estimateVoiceGenderFromAudio(blob) {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       try {
@@ -1100,9 +1116,24 @@
         const maxSamples = Math.min(samples.length, sampleRate * 15); // analyze first 15s
         const frameSize = 1024;
         const hopSize = 512;
-        const minLag = Math.floor(sampleRate / 320); // 320 Hz
-        const maxLag = Math.floor(sampleRate / 65);  // 65 Hz
+        const minLag = Math.floor(sampleRate / 300); // 300 Hz max
+        const maxLag = Math.floor(sampleRate / 65);  // 65 Hz min
         const pitches = [];
+
+        const calcCorr = (start, lag) => {
+          if (lag > maxLag || start + frameSize + lag >= samples.length) return 0;
+          let num = 0;
+          let den1 = 0;
+          let den2 = 0;
+          for (let i = 0; i < frameSize - lag; i++) {
+            const a = samples[start + i];
+            const b = samples[start + i + lag];
+            num += a * b;
+            den1 += a * a;
+            den2 += b * b;
+          }
+          return den1 > 0 && den2 > 0 ? num / Math.sqrt(den1 * den2) : 0;
+        };
 
         for (let start = 0; start + frameSize < maxSamples; start += hopSize) {
           let energy = 0;
@@ -1116,34 +1147,31 @@
           let bestLag = -1;
           let bestCorr = 0;
           for (let lag = minLag; lag <= maxLag; lag++) {
-            let num = 0;
-            let den1 = 0;
-            let den2 = 0;
-            for (let i = 0; i < frameSize - lag; i++) {
-              const a = samples[start + i];
-              const b = samples[start + i + lag];
-              num += a * b;
-              den1 += a * a;
-              den2 += b * b;
-            }
-            const corr = den1 > 0 && den2 > 0 ? num / Math.sqrt(den1 * den2) : 0;
+            const corr = calcCorr(start, lag);
             if (corr > bestCorr) {
               bestCorr = corr;
               bestLag = lag;
             }
           }
-          if (bestCorr > 0.55 && bestLag > 0) {
-            pitches.push(sampleRate / bestLag);
+          if (bestCorr > 0.58 && bestLag > 0) {
+            // Sub-harmonic check: prevent male voices from jumping an octave up (2x/3x harmonic)
+            let trueLag = bestLag;
+            if (bestLag * 2 <= maxLag && calcCorr(start, bestLag * 2) >= bestCorr * 0.8) {
+              trueLag = bestLag * 2;
+            } else if (bestLag * 3 <= maxLag && calcCorr(start, bestLag * 3) >= bestCorr * 0.85) {
+              trueLag = bestLag * 3;
+            }
+            pitches.push(sampleRate / trueLag);
           }
         }
 
-        if (pitches.length < 5) return { gender: 'neutral', medianF0: null };
+        if (pitches.length < 12) return { gender: 'neutral', medianF0: null, frames: pitches.length };
         pitches.sort((a, b) => a - b);
         const medianF0 = pitches[Math.floor(pitches.length / 2)];
-        const gender = medianF0 < 160 ? 'male' : medianF0 > 170 ? 'female' : 'neutral';
-        return { gender, medianF0: Math.round(medianF0) };
+        const gender = medianF0 < 160 ? 'male' : medianF0 > 175 ? 'female' : 'neutral';
+        return { gender, medianF0: Math.round(medianF0), frames: pitches.length };
       } catch {
-        return { gender: 'neutral', medianF0: null };
+        return { gender: 'neutral', medianF0: null, frames: 0 };
       } finally {
         await ctx.close().catch(() => {});
       }
@@ -1300,32 +1328,36 @@
 
               let detectedGender = llmGender;
               if (detectedGender === 'neutral') {
-                // Never silently default a neutral response to male; prefer acoustic F0, then candidate voice
                 detectedGender = acoustic.gender !== 'neutral'
                   ? acoustic.gender
                   : (candidateObj ? candidateObj.gender : 'neutral');
-              } else if (acoustic.medianF0 !== null) {
-                // Override clear acoustic mismatches (deep male <140 Hz or clearly high female >185 Hz)
-                if (detectedGender === 'female' && acoustic.medianF0 < 140) {
+              } else if (acoustic.medianF0 !== null && acoustic.frames >= 12) {
+                // Only override Gemini when acoustic F0 is unambiguously opposite-gender
+                if (detectedGender === 'female' && acoustic.medianF0 < 135) {
                   detectedGender = 'male';
-                } else if (detectedGender === 'male' && acoustic.medianF0 > 185) {
+                } else if (detectedGender === 'male' && acoustic.medianF0 > 195) {
                   detectedGender = 'female';
                 }
               }
 
-              // Strictly pick a same-gender voice from unambiguous catalog entries
+              // Strictly pick an unmistakably same-gender voice
+              const safeMaleNames = ['Charon', 'Orus', 'Fenrir', 'Algieba', 'Algenib', 'Alnilam', 'Iapetus', 'Umbriel', 'Schedar', 'Achird', 'Zubenelgenubi', 'Sadachbia'];
+              const safeFemaleNames = ['Zephyr', 'Sulafat', 'Gacrux', 'Aoede', 'Callirrhoe', 'Autonoe', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Vindemiatrix', 'Leda', 'Kore'];
               let pickedObj = candidateObj;
-              if (detectedGender === 'male' || detectedGender === 'female') {
-                if (!pickedObj || pickedObj.gender !== detectedGender) {
-                  const fallbackName = detectedGender === 'female'
-                    ? (pitch === 'high' ? 'Zephyr' : pitch === 'low' ? 'Gacrux' : 'Sulafat')
-                    : (pitch === 'low' ? 'Charon' : pitch === 'high' ? 'Puck' : 'Orus');
-                  pickedObj = GEMINI_VOICES.find(v => v.name === fallbackName)
-                    || GEMINI_VOICES.find(v => v.gender === detectedGender);
+              if (detectedGender === 'male') {
+                if (!pickedObj || pickedObj.gender !== 'male' || !safeMaleNames.includes(pickedObj.name)) {
+                  const fallbackName = pitch === 'low' ? 'Charon' : 'Orus';
+                  pickedObj = GEMINI_VOICES.find(v => v.name === fallbackName);
+                }
+              } else if (detectedGender === 'female') {
+                if (!pickedObj || pickedObj.gender !== 'female' || !safeFemaleNames.includes(pickedObj.name)) {
+                  const fallbackName = pitch === 'high' ? 'Zephyr' : pitch === 'low' ? 'Gacrux' : 'Sulafat';
+                  pickedObj = GEMINI_VOICES.find(v => v.name === fallbackName);
                 }
               } else if (!pickedObj) {
                 pickedObj = GEMINI_VOICES.find(v => v.name === 'Orus');
               }
+              console.log('[LinguaVoice gender]', { llmGender, rawGender, acoustic, detectedGender, pickedVoice: pickedObj.name });
 
               const pickedVoice = pickedObj.name;
               const sanitizeTrait = (val, fallback, maxLen = 20) => {
