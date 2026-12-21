@@ -234,6 +234,12 @@
           <input id="ttsModelInput" type="text" placeholder="gemini-3.8-flash-tts" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500" />
           <p class="text-[11px] text-slate-500 mt-1">Uses only your Gemini API key. Matches the closest voice from Gemini's 30 multilingual studio voices.</p>
         </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1" for="customVoiceIdInput">Custom Replicated Voice ID / Key <span class="text-slate-500">(optional)</span></label>
+          <input id="customVoiceIdInput" type="text" placeholder="voice_... or voicekey_..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500" />
+          <p class="text-[11px] text-slate-500 mt-1">Create a replicated voice in <a href="https://aistudio.google.com" target="_blank" rel="noopener" class="text-cyan-400 hover:underline">Google AI Studio</a> (reference + consent clip), then paste its ID or key here to speak in that exact voice.</p>
+        </div>
       </div>
 
       <p class="text-[11px] text-slate-500">Your key is stored locally in your browser via <code>localStorage</code> and only sent to the official Gemini API.</p>
@@ -337,17 +343,27 @@
       speechSynthesis.onvoiceschanged = loadVoices;
     }
 
-    // Populate Gemini voice dropdown
-    function populateVoiceDropdown() {
+    // Populate Gemini voice dropdown (includes optional Custom Replicated Voice ID/Key if set)
+    function populateVoiceDropdown(selectedValue) {
       const sel = el('matchedVoiceSelect');
+      const customVoice = (localStorage.getItem('lv_custom_voice_id') || '').trim();
       sel.innerHTML = '';
+      if (customVoice) {
+        const shortId = customVoice.length > 22 ? customVoice.slice(0, 18) + '…' : customVoice;
+        const opt = document.createElement('option');
+        opt.value = customVoice;
+        opt.textContent = `Custom Replicated Voice (${shortId})`;
+        sel.appendChild(opt);
+      }
       for (const v of GEMINI_VOICES) {
         const opt = document.createElement('option');
         opt.value = v.name;
         opt.textContent = `${v.name} (${v.gender}, ${v.pitch}, ${v.style})`;
         sel.appendChild(opt);
       }
-      sel.value = 'Charon';
+      const nextVal = selectedValue || customVoice || 'Charon';
+      sel.value = Array.from(sel.options).some(o => o.value === nextVal) ? nextVal : (customVoice || 'Charon');
+      detectedVoiceProfile.matchedGeminiVoice = sel.value;
     }
     populateVoiceDropdown();
 
@@ -355,7 +371,9 @@
       detectedVoiceProfile.matchedGeminiVoice = e.target.value;
       cachedTtsKey = null;
       cachedTtsBlob = null;
-      setStatus(`Selected Gemini voice: ${e.target.value}. Click "▶ Play Matched Voice" to preview.`);
+      const isCustom = /^voice(key)?_/i.test(e.target.value);
+      el('voiceMatchMode').textContent = isCustom ? 'Custom Replicated Voice' : 'Gemini TTS Match';
+      setStatus(`Selected ${isCustom ? 'custom replicated' : 'Gemini'} voice. Click "▶ Play Matched Voice" to preview.`);
     };
 
     // Settings Modal
@@ -363,6 +381,7 @@
       el('geminiKeyInput').value = localStorage.getItem('lv_gemini_key') || '';
       el('modelInput').value = localStorage.getItem('lv_gemini_model') || DEFAULT_MODEL;
       el('ttsModelInput').value = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+      el('customVoiceIdInput').value = localStorage.getItem('lv_custom_voice_id') || '';
       el('settingsModal').classList.remove('hidden');
     }
     function closeSettings() {
@@ -376,9 +395,21 @@
       const gKey = el('geminiKeyInput').value.trim();
       const model = el('modelInput').value.trim() || DEFAULT_MODEL;
       const ttsModel = el('ttsModelInput').value.trim() || DEFAULT_TTS_MODEL;
+      const customVoice = el('customVoiceIdInput').value.trim();
       localStorage.setItem('lv_gemini_key', gKey);
       localStorage.setItem('lv_gemini_model', model);
       localStorage.setItem('lv_gemini_tts_model', ttsModel);
+      if (customVoice) {
+        localStorage.setItem('lv_custom_voice_id', customVoice);
+      } else {
+        localStorage.removeItem('lv_custom_voice_id');
+      }
+      populateVoiceDropdown(customVoice || undefined);
+      if (customVoice) {
+        el('voiceMatchMode').textContent = 'Custom Replicated Voice';
+      } else {
+        el('voiceMatchMode').textContent = 'Gemini TTS Match';
+      }
       updateModelBadge(model);
       cachedTtsKey = null;
       cachedTtsBlob = null;
@@ -1197,17 +1228,21 @@
                 return clean.toLowerCase();
               };
 
+              const customVoice = (localStorage.getItem('lv_custom_voice_id') || '').trim();
+              const activeVoice = customVoice || pickedVoice;
               detectedVoiceProfile = {
                 gender: detectedGender,
                 timbre: sanitizeTrait(vp.timbre, 'neutral'),
                 pitch: sanitizeTrait(pitch, 'medium'),
                 energy: sanitizeTrait(vp.energy, 'moderate'),
-                matchedGeminiVoice: pickedVoice
+                matchedGeminiVoice: activeVoice
               };
-              el('matchedVoiceSelect').value = pickedVoice;
-              el('voiceMatchMode').textContent = detectedGender === 'male' || detectedGender === 'female'
-                ? `Matched ${detectedGender} voice`
-                : 'Gemini TTS Match';
+              el('matchedVoiceSelect').value = activeVoice;
+              el('voiceMatchMode').textContent = customVoice
+                ? 'Custom Replicated Voice'
+                : (detectedGender === 'male' || detectedGender === 'female'
+                  ? `Matched ${detectedGender} voice`
+                  : 'Gemini TTS Match');
               el('traitPitch').textContent = sanitizeTrait(vp.pitch, 'medium');
               el('traitPace').textContent = sanitizeTrait(vp.pace, 'normal');
               el('traitTone').textContent = sanitizeTrait(vp.tone, 'neutral');
@@ -1383,6 +1418,10 @@
     async function requestSingleTtsChunk(apiKey, chunkText, voiceName, targetCode) {
       const primaryTts = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
       const ttsModels = [primaryTts, ...FALLBACK_TTS_MODELS.filter(m => m !== primaryTts)];
+      const isCustomVoice = /^voice(key)?_/i.test(String(voiceName || '').trim());
+      const buildVoiceConfig = () => (isCustomVoice
+        ? { voice: String(voiceName).trim() }
+        : { prebuiltVoiceConfig: { voiceName } });
       let lastErr = null;
       let inlineAudio = null;
       let usedModel = primaryTts;
@@ -1401,7 +1440,7 @@
                   responseModalities: ['AUDIO'],
                   speechConfig: {
                     languageCode: targetCode,
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName } }
+                    voiceConfig: buildVoiceConfig()
                   }
                 }
               })
@@ -1428,7 +1467,7 @@
                   contents: [{ parts: [{ text: chunkText }] }],
                   generationConfig: {
                     responseModalities: ['AUDIO'],
-                    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
+                    speechConfig: { voiceConfig: buildVoiceConfig() }
                   }
                 })
               }
@@ -1519,7 +1558,8 @@
       dlBtn.href = clonedObjectUrl;
       dlBtn.classList.remove('hidden');
 
-      el('voiceMatchMode').textContent = `Gemini TTS (${voiceName})`;
+      const isCustom = /^voice(key)?_/i.test(String(voiceName || '').trim());
+      el('voiceMatchMode').textContent = isCustom ? 'Custom Replicated Voice' : `Gemini TTS (${voiceName})`;
       el('stopBtn').classList.remove('hidden');
       player.onended = () => {
         el('stopBtn').classList.add('hidden');
