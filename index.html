@@ -277,7 +277,7 @@
       { name: 'Zubenelgenubi', gender: 'male', pitch: 'lower-middle', style: 'casual, relaxed' },
       { name: 'Sadachbia', gender: 'male', pitch: 'lower', style: 'lively, vivid' },
       { name: 'Sadaltager', gender: 'male', pitch: 'middle', style: 'knowledgeable' },
-      { name: 'Pulcherrima', gender: 'male', pitch: 'middle', style: 'forward, energetic' },
+      { name: 'Pulcherrima', gender: 'female', pitch: 'middle', style: 'forward, energetic' },
       { name: 'Zephyr', gender: 'female', pitch: 'higher', style: 'bright, clear' },
       { name: 'Kore', gender: 'female', pitch: 'middle', style: 'strong, firm' },
       { name: 'Leda', gender: 'female', pitch: 'higher', style: 'youthful, energetic' },
@@ -1090,6 +1090,65 @@
       throw new Error('Could not parse JSON from model response.');
     }
 
+    // Objective acoustic pitch (median F0 Hz via autocorrelation) to cross-check speaker gender
+    async function estimateVoiceGenderFromAudio(blob) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        const buf = await blob.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(buf.slice(0));
+        const { samples, sampleRate } = audioBufferToMono16k(decoded);
+        const maxSamples = Math.min(samples.length, sampleRate * 15); // analyze first 15s
+        const frameSize = 1024;
+        const hopSize = 512;
+        const minLag = Math.floor(sampleRate / 320); // 320 Hz
+        const maxLag = Math.floor(sampleRate / 65);  // 65 Hz
+        const pitches = [];
+
+        for (let start = 0; start + frameSize < maxSamples; start += hopSize) {
+          let energy = 0;
+          for (let i = 0; i < frameSize; i++) {
+            const v = samples[start + i];
+            energy += v * v;
+          }
+          const rms = Math.sqrt(energy / frameSize);
+          if (rms < 0.015) continue; // skip silence / background noise
+
+          let bestLag = -1;
+          let bestCorr = 0;
+          for (let lag = minLag; lag <= maxLag; lag++) {
+            let num = 0;
+            let den1 = 0;
+            let den2 = 0;
+            for (let i = 0; i < frameSize - lag; i++) {
+              const a = samples[start + i];
+              const b = samples[start + i + lag];
+              num += a * b;
+              den1 += a * a;
+              den2 += b * b;
+            }
+            const corr = den1 > 0 && den2 > 0 ? num / Math.sqrt(den1 * den2) : 0;
+            if (corr > bestCorr) {
+              bestCorr = corr;
+              bestLag = lag;
+            }
+          }
+          if (bestCorr > 0.55 && bestLag > 0) {
+            pitches.push(sampleRate / bestLag);
+          }
+        }
+
+        if (pitches.length < 5) return { gender: 'neutral', medianF0: null };
+        pitches.sort((a, b) => a - b);
+        const medianF0 = pitches[Math.floor(pitches.length / 2)];
+        const gender = medianF0 < 160 ? 'male' : medianF0 > 170 ? 'female' : 'neutral';
+        return { gender, medianF0: Math.round(medianF0) };
+      } catch {
+        return { gender: 'neutral', medianF0: null };
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+
     // Translate & Match Voice (automatically chunks long audio so the ENTIRE file is translated)
     el('translateBtn').onclick = async () => {
       const apiKey = localStorage.getItem('lv_gemini_key') || '';
@@ -1223,25 +1282,41 @@
             el('sourceText').value = allTranscripts.join('\n\n');
             el('translatedText').value = allTranslations.join('\n\n');
 
-            if (isFirst && parsed.voiceProfile) {
-              const vp = parsed.voiceProfile;
+            if (isFirst) {
+              const vp = parsed.voiceProfile || {};
               const rawGender = String(vp.gender || '').trim().toLowerCase();
               const pitch = String(vp.pitch || 'medium').trim().toLowerCase();
               const candidateObj = GEMINI_VOICES.find(
                 v => v.name.toLowerCase() === String(vp.matchedGeminiVoice || '').trim().toLowerCase()
               );
 
-              // Normalize detected gender (fallback to candidate voice's gender only if model returned neutral/empty)
-              let detectedGender = rawGender.startsWith('f') || rawGender === 'woman'
+              // Objective acoustic pitch cross-check from the actual audio waveform
+              const acoustic = await estimateVoiceGenderFromAudio(chunk.blob);
+              const llmGender = rawGender.startsWith('f') || rawGender === 'woman'
                 ? 'female'
                 : rawGender.startsWith('m') || rawGender === 'man'
                   ? 'male'
-                  : (candidateObj ? candidateObj.gender : 'neutral');
+                  : 'neutral';
 
+              let detectedGender = llmGender;
+              if (detectedGender === 'neutral') {
+                // Never silently default a neutral response to male; prefer acoustic F0, then candidate voice
+                detectedGender = acoustic.gender !== 'neutral'
+                  ? acoustic.gender
+                  : (candidateObj ? candidateObj.gender : 'neutral');
+              } else if (acoustic.medianF0 !== null) {
+                // Override clear acoustic mismatches (deep male <140 Hz or clearly high female >185 Hz)
+                if (detectedGender === 'female' && acoustic.medianF0 < 140) {
+                  detectedGender = 'male';
+                } else if (detectedGender === 'male' && acoustic.medianF0 > 185) {
+                  detectedGender = 'female';
+                }
+              }
+
+              // Strictly pick a same-gender voice from unambiguous catalog entries
               let pickedObj = candidateObj;
               if (detectedGender === 'male' || detectedGender === 'female') {
                 if (!pickedObj || pickedObj.gender !== detectedGender) {
-                  // Enforce strict same-gender voice selection based on pitch
                   const fallbackName = detectedGender === 'female'
                     ? (pitch === 'high' ? 'Zephyr' : pitch === 'low' ? 'Gacrux' : 'Sulafat')
                     : (pitch === 'low' ? 'Charon' : pitch === 'high' ? 'Puck' : 'Orus');
@@ -1249,7 +1324,7 @@
                     || GEMINI_VOICES.find(v => v.gender === detectedGender);
                 }
               } else if (!pickedObj) {
-                pickedObj = GEMINI_VOICES.find(v => v.name === 'Charon');
+                pickedObj = GEMINI_VOICES.find(v => v.name === 'Orus');
               }
 
               const pickedVoice = pickedObj.name;
@@ -1282,7 +1357,9 @@
               el('traitPace').textContent = sanitizeTrait(vp.pace, 'normal');
               el('traitTone').textContent = sanitizeTrait(vp.tone, 'neutral');
               el('traitEnergy').textContent = sanitizeTrait(vp.energy, 'moderate');
-              el('traitVoice').textContent = detectedGender;
+              el('traitVoice').textContent = acoustic.medianF0 !== null
+                ? `${detectedGender} (${acoustic.medianF0} Hz)`
+                : detectedGender;
               el('traitTimbre').textContent = sanitizeTrait(vp.timbre, 'neutral');
               if (typeof vp.suggestedPitch === 'number' && vp.suggestedPitch >= 0.5 && vp.suggestedPitch <= 1.8) {
                 el('pitchSlider').value = vp.suggestedPitch.toFixed(2);
