@@ -1476,8 +1476,21 @@
     };
 
     // Stop playback
+    let browserSpeechRunId = 0;
+    let browserSpeechTimer = null;
+    function cancelBrowserSpeech() {
+      browserSpeechRunId++;
+      if (browserSpeechTimer) {
+        clearTimeout(browserSpeechTimer);
+        browserSpeechTimer = null;
+      }
+      if (typeof speechSynthesis !== 'undefined') {
+        speechSynthesis.cancel();
+      }
+    }
+
     el('stopBtn').onclick = () => {
-      speechSynthesis.cancel();
+      cancelBrowserSpeech();
       const cloned = el('clonedAudioPlayer');
       cloned.pause();
       cloned.currentTime = 0;
@@ -1707,11 +1720,17 @@
         return;
       }
 
-      speechSynthesis.cancel();
+      const cloned = el('clonedAudioPlayer');
+      cloned.pause();
+      const wasSpeaking = typeof speechSynthesis !== 'undefined' && (speechSynthesis.speaking || speechSynthesis.pending);
+      cancelBrowserSpeech();
+      const runId = browserSpeechRunId;
+
       const apiKey = localStorage.getItem('lv_gemini_key') || '';
       const targetLang = el('targetLang').value;
       const targetCode = langCodeMap[targetLang] || 'en-US';
       const voiceName = el('matchedVoiceSelect').value || detectedVoiceProfile.matchedGeminiVoice || 'Charon';
+      let geminiFallbackReason = '';
 
       if (apiKey || serverHasKey) {
         el('playBtn').disabled = true;
@@ -1719,37 +1738,69 @@
           await speakWithGeminiTTS(apiKey, text, voiceName, targetCode);
           return;
         } catch (err) {
-          setStatus(`Gemini TTS error (${err.message}) — falling back to browser voice.`, true);
+          console.error('[LinguaVoice TTS fallback]', err);
+          geminiFallbackReason = `Gemini TTS failed: ${err.message}`;
         } finally {
           el('playBtn').disabled = false;
         }
+      } else {
+        geminiFallbackReason = 'No Gemini API key active';
       }
+
+      if (runId !== browserSpeechRunId) return;
 
       const matched = pickBestVoice(targetCode, detectedVoiceProfile.gender);
       el('voiceMatchMode').textContent = 'Browser TTS Fallback';
 
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = targetCode;
-      if (matched) utter.voice = matched;
-      utter.pitch = parseFloat(el('pitchSlider').value) || 1.0;
-      utter.rate = parseFloat(el('rateSlider').value) || 1.0;
+      const chunks = splitTextForTTS(text, 220);
+      const pitch = parseFloat(el('pitchSlider').value) || 1.0;
+      const rate = parseFloat(el('rateSlider').value) || 1.0;
+      let idx = 0;
 
+      const voiceNote = matched
+        ? `Using browser voice ${matched.name} (${matched.lang})`
+        : `No dedicated ${targetCode} browser voice found; using default`;
+      setStatus(`${geminiFallbackReason} — ${voiceNote}.`, Boolean(geminiFallbackReason));
       el('stopBtn').classList.remove('hidden');
-      utter.onend = () => {
-        el('stopBtn').classList.add('hidden');
-        setStatus('Playback finished.');
-      };
-      utter.onerror = e => {
-        el('stopBtn').classList.add('hidden');
-        setStatus(`Speech playback error: ${e.error}`, true);
+
+      const speakNext = () => {
+        if (runId !== browserSpeechRunId) return;
+        if (idx >= chunks.length) {
+          el('stopBtn').classList.add('hidden');
+          setStatus('Playback finished.');
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+        utter.lang = targetCode;
+        if (matched) utter.voice = matched;
+        utter.pitch = pitch;
+        utter.rate = rate;
+
+        utter.onend = () => {
+          if (runId !== browserSpeechRunId) return;
+          speakNext();
+        };
+        utter.onerror = e => {
+          if (runId !== browserSpeechRunId) return;
+          if (e.error === 'interrupted' || e.error === 'canceled') {
+            el('stopBtn').classList.add('hidden');
+            return;
+          }
+          el('stopBtn').classList.add('hidden');
+          setStatus(`Speech playback error: ${e.error}`, true);
+        };
+
+        speechSynthesis.speak(utter);
       };
 
-      setStatus(
-        matched
-          ? `Playing with ${matched.name} (${matched.lang}, matched ${detectedVoiceProfile.gender} profile)...`
-          : `No dedicated ${targetCode} voice found on this Mac; attempting default voice...`
-      );
-      speechSynthesis.speak(utter);
+      if (wasSpeaking) {
+        browserSpeechTimer = setTimeout(() => {
+          browserSpeechTimer = null;
+          speakNext();
+        }, 80);
+      } else {
+        speakNext();
+      }
     };
   </script>
 </body>
