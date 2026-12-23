@@ -47,6 +47,17 @@
   <!-- Main Content -->
   <main class="max-w-5xl w-full mx-auto px-4 py-6 flex-1 space-y-6">
 
+    <!-- Mode Toggle -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-1.5 flex gap-2">
+      <button id="tabAudioMode" type="button" class="flex-1 py-2 px-4 rounded-xl text-sm font-semibold bg-indigo-600 text-white shadow transition">
+        Audio / Text
+      </button>
+      <button id="tabVideoMode" type="button" class="flex-1 py-2 px-4 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 transition">
+        Video Dubbing
+      </button>
+    </div>
+
+    <div id="audioTextMode" class="space-y-6">
     <!-- Language Selector Bar -->
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-3">
       <div class="flex-1 w-full">
@@ -252,6 +263,104 @@
       </div>
     </div>
 
+    </div>
+
+    <!-- Video Dubbing Mode -->
+    <div id="videoDubMode" class="hidden space-y-6">
+      <!-- Video Controls Bar -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-semibold text-sm text-slate-200">Video Dubbing (Exact Duration Match)</h2>
+            <p class="text-xs text-slate-400">Upload a video file or paste a video link. LinguaVoice detects the source language, translates the audio, matches speaker gender, and returns a dubbed MP4 of the same length.</p>
+          </div>
+          <span id="videoServerCaps" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">Checking server...</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="space-y-2">
+            <label class="block text-xs text-slate-400">Source Video File (max 150 MB)</label>
+            <label class="flex items-center justify-center w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer transition">
+              Choose Video File (.mp4, .mov, .webm, .mkv)
+              <input id="videoFileInput" type="file" accept="video/*" class="hidden" />
+            </label>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block text-xs text-slate-400" for="videoUrlInput">Or Paste a Video Web Link</label>
+            <div class="flex gap-2">
+              <input id="videoUrlInput" type="url" placeholder="https://... (.mp4, .webm, or YouTube URL)" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button id="videoLoadBtn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition shrink-0">Load</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1" for="videoTargetLang">Target Language</label>
+            <select id="videoTargetLang" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1" for="videoDurationMode">Duration Sync Mode</label>
+            <select id="videoDurationMode" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="stretch">Match exact length (auto speed)</option>
+              <option value="pad">Keep natural speed (pad/trim)</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Speaker Voice Gender</label>
+            <div class="flex items-center gap-1.5">
+              <button id="videoLockAuto" type="button" class="px-2.5 py-1 rounded-lg bg-indigo-600 border border-indigo-500 text-xs font-medium text-white transition">Auto</button>
+              <button id="videoLockMale" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">Male</button>
+              <button id="videoLockFemale" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">Female</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+          <div>Detected source language: <span id="videoSourceLangDetected" class="text-cyan-300 font-medium">—</span></div>
+          <div>Voice: <span id="videoVoiceStatus" class="text-slate-200">Auto-detect from video speaker</span></div>
+        </div>
+
+        <div class="flex gap-2">
+          <button id="dubVideoBtn" disabled class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 font-semibold text-sm shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
+            Dub Video &amp; Match Length
+          </button>
+          <button id="cancelDubBtn" class="hidden px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 font-semibold text-sm text-white shadow-lg transition shrink-0">
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <!-- Source & Dubbed Video Side-by-Side -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <h3 class="font-semibold text-sm text-slate-200">Source Video</h3>
+          <video id="videoSourcePlayer" controls class="w-full rounded-xl bg-black hidden max-h-72"></video>
+          <p id="videoSourceMeta" class="text-[11px] text-slate-400 hidden"></p>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1" for="videoTranscript">Detected Transcript</label>
+            <textarea id="videoTranscript" rows="4" readonly placeholder="Transcript from source video will appear here..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 resize-none focus:outline-none"></textarea>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <h3 class="font-semibold text-sm text-slate-200">Dubbed Video</h3>
+          <video id="videoDubbedPlayer" controls class="w-full rounded-xl bg-black hidden max-h-72"></video>
+          <p id="videoDurationSummary" class="text-[11px] text-emerald-300 hidden"></p>
+          <a id="videoDownloadBtn" download="linguavoice-dubbed.mp4" class="hidden block w-full text-center py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white transition">
+            ⬇ Download Dubbed Video (.mp4)
+          </a>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1" for="videoTranslation">Translated Script</label>
+            <textarea id="videoTranslation" rows="4" readonly placeholder="Translated script will appear here..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 resize-none focus:outline-none"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Status Bar -->
     <div id="statusBar" class="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-xs text-slate-300 flex items-center justify-between gap-3">
       <span id="statusMsg">Ready. Click API Settings to add your Gemini API key.</span>
@@ -395,6 +504,8 @@
     let translationAbortController = null;
     let translationCancelled = false;
     let detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon' };
+    let sourceAudioDurationSec = 0;
+    let sourceAudioSegments = [];
 
     function setStatus(msg, isError = false) {
       const bar = el('statusMsg');
@@ -521,6 +632,13 @@
         if (!res.ok) return;
         const cfg = await res.json();
         serverHasKey = Boolean(cfg.hasServerKey);
+        if (cfg.videoDubbing) {
+          serverVideoCaps = {
+            ffmpeg: Boolean(cfg.videoDubbing.ffmpeg),
+            ytdlp: Boolean(cfg.videoDubbing.ytdlp)
+          };
+          updateVideoCapsBadge();
+        }
         if (serverHasKey) {
           el('geminiKeyHint').textContent = '(saved on server)';
           el('geminiKeyHint').className = 'text-emerald-400';
@@ -814,6 +932,8 @@
       recordedBlob = null;
       audioChunks = [];
       detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Charon' };
+      sourceAudioDurationSec = 0;
+      sourceAudioSegments = [];
       el('sourceText').value = '';
       el('translatedText').value = '';
       el('sourceAudioPlayer').classList.add('hidden');
@@ -1305,11 +1425,13 @@
             btn.textContent = chunks.length > 1 ? `Translating ${i + 1}/${chunks.length}...` : 'Translating...';
             setStatus(`Transcribing & translating ${label}...`);
 
+            const chunkDur = Math.max(0.5, (chunk.endSec && chunk.endSec > chunk.startSec) ? (chunk.endSec - chunk.startSec) : 45);
             const isFirst = i === 0;
             const instruction = [
-              `You are translating ${label} of a speech recording from ${srcLang !== 'Auto-detect' ? srcLang : 'the spoken language'} into ${tgtLang}.`,
+              `You are translating ${label} (duration ${chunkDur.toFixed(1)}s) of a speech recording from ${srcLang !== 'Auto-detect' ? srcLang : 'the spoken language'} into ${tgtLang}.`,
               'IMPORTANT: Transcribe EVERY SINGLE WORD spoken in this audio chunk verbatim. Do NOT summarize, omit, or shorten any sentence.',
-              `Translate the complete transcript accurately and naturally into ${tgtLang}.`,
+              `Split the speech into natural dialogue segments with exact start and end timestamps (in seconds relative to the start of THIS audio chunk, from 0.0 to ${chunkDur.toFixed(1)}).`,
+              `Translate each dialogue segment concisely and naturally into ${tgtLang} so its spoken duration matches the original dialogue duration (end - start).`,
               isFirst
                 ? 'Also analyze the speaker voice profile from this audio.'
                 : 'Return an empty object {} for voiceProfile.',
@@ -1317,6 +1439,7 @@
               '{',
               '  "transcript": "complete verbatim transcript of this chunk",',
               '  "translation": "complete natural translation of this chunk",',
+              '  "segments": [ { "start": 0.0, "end": 3.5, "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
               isFirst
                 ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "single word only (neutral, friendly, warm, calm, confident, energetic, enthusiastic, professional, serious, cheerful, casual, or gentle)", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
                 : '  "voiceProfile": {}',
@@ -1345,6 +1468,19 @@
                   properties: {
                     transcript: { type: 'STRING' },
                     translation: { type: 'STRING' },
+                    segments: {
+                      type: 'ARRAY',
+                      items: {
+                        type: 'OBJECT',
+                        properties: {
+                          start: { type: 'NUMBER' },
+                          end: { type: 'NUMBER' },
+                          transcript: { type: 'STRING' },
+                          translation: { type: 'STRING' }
+                        },
+                        required: ['start', 'end', 'translation']
+                      }
+                    },
                     voiceProfile: {
                       type: 'OBJECT',
                       properties: {
@@ -1372,6 +1508,12 @@
 
             if (chunkTranscript) allTranscripts.push(chunkTranscript);
             if (chunkTranslation) allTranslations.push(chunkTranslation);
+            const chunkSegs = normalizeSegments(parsed.segments, chunk.startSec || 0, chunkDur);
+            if (i === 0) {
+              sourceAudioSegments = [];
+              sourceAudioDurationSec = Number(chunks[0]?.totalDuration || chunk.endSec || 0);
+            }
+            sourceAudioSegments.push(...chunkSegs);
             completedParts = i + 1;
 
             // Live progressive update so user sees the entire file filling in
@@ -1692,9 +1834,10 @@
           }
 
           const isMissing = res.status === 404 || /not found|not supported|deprecated|retired|no longer available/i.test(msg);
-          const isBusy = res.status === 503 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit/i.test(msg);
+          const isDailyQuota = /per day|daily|free_tier_requests/i.test(msg);
+          const isBusy = !isDailyQuota && (res.status === 503 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit/i.test(msg));
           lastErr = new Error(`${model}: ${msg}`);
-          if (isMissing) break;
+          if (isMissing || isDailyQuota) break;
           if (!isBusy) throw lastErr;
           await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
         }
@@ -1731,27 +1874,166 @@
       }
     }
 
-    // Synthesize FULL translated text in sentence chunks and stitch into ONE seamless WAV file
+    // Normalize timestamped dialogue segments from Gemini relative to chunk start
+    function normalizeSegments(rawSegments, chunkStartSec = 0, chunkDurSec = 0) {
+      if (!Array.isArray(rawSegments) || !rawSegments.length) return [];
+      const out = [];
+      for (const seg of rawSegments) {
+        const translation = String(seg?.translation || '').trim();
+        if (!translation) continue;
+        let s = Number(seg?.start);
+        let e = Number(seg?.end);
+        if (!Number.isFinite(s) || s < 0) s = 0;
+        if (!Number.isFinite(e) || e <= s) e = s + 1.0;
+        if (chunkDurSec > 0) {
+          s = Math.min(chunkDurSec, Math.max(0, s));
+          e = Math.min(chunkDurSec, Math.max(s + 0.15, e));
+        }
+        out.push({
+          start: chunkStartSec + s,
+          end: chunkStartSec + e,
+          transcript: String(seg?.transcript || '').trim(),
+          translation
+        });
+      }
+      out.sort((a, b) => a.start - b.start);
+      // Prevent consecutive dialogues from overlapping
+      for (let i = 1; i < out.length; i++) {
+        if (out[i].start < out[i - 1].end) {
+          out[i].start = out[i - 1].end;
+          if (out[i].end <= out[i].start) out[i].end = out[i].start + 0.15;
+        }
+      }
+      return out;
+    }
+
+    // Pitch-preserving Hanning-windowed OLA time-stretch of PCM16 mono bytes to exact targetDurationSec
+    function timeStretchPcm16(pcmBytes, sampleRate, targetDurationSec) {
+      const targetSamples = Math.max(1, Math.round(targetDurationSec * sampleRate));
+      const inSamples = Math.floor(pcmBytes.length / 2);
+      if (inSamples === 0) return new Uint8Array(targetSamples * 2);
+
+      const ratio = inSamples / targetSamples; // > 1 speeds up, < 1 slows down
+      // Already within 1.5% -> just pad/trim to exact sample count
+      if (Math.abs(ratio - 1.0) <= 0.015) {
+        const exact = new Uint8Array(targetSamples * 2);
+        exact.set(pcmBytes.subarray(0, Math.min(pcmBytes.length, exact.length)), 0);
+        return exact;
+      }
+
+      const inView = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+      const src = new Float32Array(inSamples);
+      for (let i = 0; i < inSamples; i++) {
+        src[i] = inView.getInt16(i * 2, true) / 32768;
+      }
+
+      // Clamp speed adjustment to [0.45x, 2.3x] for intelligible natural speech
+      const clampedRatio = Math.max(0.45, Math.min(2.3, ratio));
+      const stretchedLen = Math.max(1, Math.round(inSamples / clampedRatio));
+      const out = new Float32Array(targetSamples);
+      const norm = new Float32Array(targetSamples);
+
+      const winSize = 1024;
+      const outHop = 256; // 75% overlap for smooth speech
+      const win = new Float32Array(winSize);
+      for (let i = 0; i < winSize; i++) {
+        win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winSize - 1)));
+      }
+
+      let outPos = 0;
+      let frameIdx = 0;
+      while (outPos < Math.min(stretchedLen, targetSamples)) {
+        const inPos = Math.round(frameIdx * outHop * clampedRatio);
+        if (inPos >= inSamples) break;
+        for (let j = 0; j < winSize; j++) {
+          const oi = outPos + j;
+          const ii = inPos + j;
+          if (oi >= targetSamples || ii >= inSamples) break;
+          const w = win[j];
+          out[oi] += src[ii] * w;
+          norm[oi] += w;
+        }
+        outPos += outHop;
+        frameIdx++;
+      }
+
+      const result = new Uint8Array(targetSamples * 2);
+      const outView = new DataView(result.buffer);
+      for (let i = 0; i < targetSamples; i++) {
+        const v = norm[i] > 1e-4 ? out[i] / norm[i] : 0;
+        const s = Math.max(-1, Math.min(1, v));
+        outView.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      return result;
+    }
+
+    // Synthesize each dialogue segment via Gemini TTS, time-fit to [start, end], and assemble exact-length WAV
+    async function buildTimelineWavFromSegments(apiKey, segments, totalDurationSec, voiceName, targetCode, signal, statusPrefix = 'Audio sync') {
+      let sampleRate = 24000;
+      let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+      const fittedItems = [];
+
+      for (let i = 0; i < segments.length; i++) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const seg = segments[i];
+        const segDur = Math.max(0.15, seg.end - seg.start);
+        setStatus(`${statusPrefix}: Generating & syncing dialogue ${i + 1}/${segments.length} (${formatMMSS(seg.start)}–${formatMMSS(seg.end)})...`);
+        const res = await requestSingleTtsChunk(apiKey, seg.translation, voiceName, targetCode);
+        sampleRate = res.sampleRate || sampleRate;
+        usedModel = res.usedModel;
+        const fittedPcm = timeStretchPcm16(res.pcm, sampleRate, segDur);
+        fittedItems.push({ start: seg.start, pcm: fittedPcm });
+      }
+
+      const totalSamples = Math.max(1, Math.round(totalDurationSec * sampleRate));
+      const master = new Uint8Array(totalSamples * 2);
+      for (const item of fittedItems) {
+        const startByte = Math.max(0, Math.round(item.start * sampleRate) * 2);
+        const copyLen = Math.min(item.pcm.length, master.length - startByte);
+        if (copyLen > 0) {
+          master.set(item.pcm.subarray(0, copyLen), startByte);
+        }
+      }
+
+      return { wavBlob: pcm16ToWavBlob(master, sampleRate, 1), usedModel, duration: totalDurationSec };
+    }
+
+    // Synthesize FULL translated text (per-dialogue timeline synced when source audio timestamps exist)
     async function speakWithGeminiTTS(apiKey, text, voiceName, targetCode) {
-      const cacheKey = `${voiceName}|${targetCode}|${text}`;
+      const hasTimeline = sourceAudioSegments.length > 0 && sourceAudioDurationSec > 0;
+      const cacheKey = `${voiceName}|${targetCode}|${hasTimeline ? 'timeline' : 'plain'}|${sourceAudioDurationSec}|${text}`;
       let audioBlob = cachedTtsKey === cacheKey ? cachedTtsBlob : null;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
 
       if (!audioBlob) {
-        const textChunks = splitTextForTTS(text, 420);
-        const pcmChunks = [];
-        let sampleRate = 24000;
+        if (hasTimeline) {
+          const synced = await buildTimelineWavFromSegments(
+            apiKey,
+            sourceAudioSegments,
+            sourceAudioDurationSec,
+            voiceName,
+            targetCode,
+            null,
+            'Syncing audio'
+          );
+          audioBlob = synced.wavBlob;
+          usedModel = synced.usedModel;
+        } else {
+          const textChunks = splitTextForTTS(text, 1800);
+          const pcmChunks = [];
+          let sampleRate = 24000;
 
-        for (let i = 0; i < textChunks.length; i++) {
-          const label = textChunks.length > 1 ? `chunk ${i + 1}/${textChunks.length}` : 'audio';
-          setStatus(`Generating matched "${voiceName}" voice (${label})...`);
-          const res = await requestSingleTtsChunk(apiKey, textChunks[i], voiceName, targetCode);
-          pcmChunks.push(res.pcm);
-          sampleRate = res.sampleRate || sampleRate;
-          usedModel = res.usedModel;
+          for (let i = 0; i < textChunks.length; i++) {
+            const label = textChunks.length > 1 ? `chunk ${i + 1}/${textChunks.length}` : 'audio';
+            setStatus(`Generating matched "${voiceName}" voice (${label})...`);
+            const res = await requestSingleTtsChunk(apiKey, textChunks[i], voiceName, targetCode);
+            pcmChunks.push(res.pcm);
+            sampleRate = res.sampleRate || sampleRate;
+            usedModel = res.usedModel;
+          }
+
+          audioBlob = concatPcmChunksToWav(pcmChunks, sampleRate, 120);
         }
-
-        audioBlob = concatPcmChunksToWav(pcmChunks, sampleRate, 120);
         cachedTtsKey = cacheKey;
         cachedTtsBlob = audioBlob;
       }
@@ -1770,14 +2052,17 @@
       dlBtn.classList.remove('hidden');
 
       const isCustom = /^voice(key)?_/i.test(String(voiceName || '').trim());
-      el('voiceMatchMode').textContent = isCustom ? 'Custom Replicated Voice' : `Gemini TTS (${voiceName})`;
+      el('voiceMatchMode').textContent = isCustom
+        ? 'Custom Replicated Voice'
+        : (hasTimeline ? `Synced ${sourceAudioSegments.length} dialogues (${voiceName})` : `Gemini TTS (${voiceName})`);
       el('stopBtn').classList.remove('hidden');
       player.onended = () => {
         el('stopBtn').classList.add('hidden');
         setStatus(`Finished playing full "${voiceName}" audio.`);
       };
       await player.play();
-      setStatus(`Playing full translated audio in "${voiceName}" voice (${usedModel})!`);
+      const syncInfo = hasTimeline ? ` • matched to ${formatMMSS(sourceAudioDurationSec)} (${sourceAudioSegments.length} dialogues)` : '';
+      setStatus(`Playing translated audio in "${voiceName}" voice (${usedModel})${syncInfo}!`);
     }
 
     // Play Matched Voice using Gemini API key (falls back to Browser TTS if Gemini TTS fails)
@@ -1868,6 +2153,413 @@
         }, 80);
       } else {
         speakNext();
+      }
+    };
+    // ==================== VIDEO DUBBING MODE ====================
+    let videoJob = null; // { jobId, filename, duration, audioUrl, videoUrl }
+    let videoDubAbort = null;
+    let videoDubCancelled = false;
+    let videoVoiceGender = 'neutral';
+    let videoSelectedVoice = 'Orus';
+    let serverVideoCaps = { ffmpeg: false, ytdlp: false };
+
+    function switchAppMode(mode) {
+      const isVideo = mode === 'video';
+      el('audioTextMode').classList.toggle('hidden', isVideo);
+      el('videoDubMode').classList.toggle('hidden', !isVideo);
+      el('tabAudioMode').className = isVideo
+        ? 'flex-1 py-2 px-4 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 transition'
+        : 'flex-1 py-2 px-4 rounded-xl text-sm font-semibold bg-indigo-600 text-white shadow transition';
+      el('tabVideoMode').className = isVideo
+        ? 'flex-1 py-2 px-4 rounded-xl text-sm font-semibold bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow transition'
+        : 'flex-1 py-2 px-4 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 transition';
+      if (isVideo) updateVideoCapsBadge();
+    }
+    el('tabAudioMode').onclick = () => switchAppMode('audio');
+    el('tabVideoMode').onclick = () => switchAppMode('video');
+
+    // Sync video target language dropdown with the full 22 Indian + International language list
+    (function syncVideoTargetLangs() {
+      const vSel = el('videoTargetLang');
+      const srcSel = el('targetLang');
+      if (!vSel || !srcSel) return;
+      vSel.innerHTML = srcSel.innerHTML;
+      vSel.value = 'Telugu';
+    })();
+
+    function updateVideoCapsBadge() {
+      const badge = el('videoServerCaps');
+      if (!badge) return;
+      if (serverVideoCaps.ffmpeg && serverVideoCaps.ytdlp) {
+        badge.textContent = 'File upload + web links ready';
+        badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-900/50 border border-emerald-700/50 text-emerald-300';
+      } else if (serverVideoCaps.ffmpeg) {
+        badge.textContent = 'File upload + direct links ready';
+        badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-amber-900/50 border border-amber-700/50 text-amber-300';
+      } else {
+        badge.textContent = 'Needs Python server + FFmpeg';
+        badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-rose-900/50 border border-rose-700/50 text-rose-300';
+      }
+    }
+
+    function setVideoVoiceLock(gender, voiceName, modeLabel) {
+      videoVoiceGender = gender;
+      videoSelectedVoice = voiceName;
+      el('videoVoiceStatus').textContent = `${modeLabel} (${voiceName})`;
+      ['videoLockAuto', 'videoLockMale', 'videoLockFemale'].forEach(id => {
+        el(id).className = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition';
+      });
+      const activeId = gender === 'male' ? 'videoLockMale' : gender === 'female' ? 'videoLockFemale' : 'videoLockAuto';
+      el(activeId).className = 'px-2.5 py-1 rounded-lg bg-indigo-600 border border-indigo-500 text-xs font-medium text-white transition';
+    }
+    el('videoLockAuto').onclick = () => {
+      videoVoiceGender = 'neutral';
+      videoSelectedVoice = 'Orus';
+      el('videoVoiceStatus').textContent = 'Auto-detect from video speaker';
+      setVideoVoiceLock('neutral', 'Orus', 'Auto');
+    };
+    el('videoLockMale').onclick = () => setVideoVoiceLock('male', 'Orus', 'Locked Male');
+    el('videoLockFemale').onclick = () => setVideoVoiceLock('female', 'Sulafat', 'Locked Female');
+
+    function populateLoadedVideo(info) {
+      videoJob = info;
+      const srcPlayer = el('videoSourcePlayer');
+      srcPlayer.src = info.videoUrl;
+      srcPlayer.classList.remove('hidden');
+      srcPlayer.load();
+      el('videoSourceMeta').textContent = `${info.filename} • Duration: ${formatMMSS(info.duration)} (${info.duration.toFixed(2)}s)`;
+      el('videoSourceMeta').classList.remove('hidden');
+      el('dubVideoBtn').disabled = false;
+      el('videoDubbedPlayer').classList.add('hidden');
+      el('videoDubbedPlayer').removeAttribute('src');
+      el('videoDownloadBtn').classList.add('hidden');
+      el('videoDurationSummary').classList.add('hidden');
+      setStatus(`Loaded video "${info.filename}" (${formatMMSS(info.duration)}). Choose target language and click "Dub Video & Match Length".`);
+    }
+
+    el('videoFileInput').onchange = async e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      el('videoLoadBtn').disabled = true;
+      el('dubVideoBtn').disabled = true;
+      setStatus(`Uploading "${file.name}" and extracting audio...`);
+      try {
+        const res = await fetch('/api/video/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'X-Filename': encodeURIComponent(file.name)
+          },
+          body: file
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error?.message || `Upload failed (HTTP ${res.status})`);
+        populateLoadedVideo(data);
+      } catch (err) {
+        setStatus(`Video upload error: ${err.message}`, true);
+      } finally {
+        el('videoLoadBtn').disabled = false;
+      }
+    };
+
+    el('videoLoadBtn').onclick = async () => {
+      const url = el('videoUrlInput').value.trim();
+      if (!url) {
+        setStatus('Paste a video URL (direct .mp4/.webm or YouTube link) first.', true);
+        return;
+      }
+      el('videoLoadBtn').disabled = true;
+      el('dubVideoBtn').disabled = true;
+      setStatus('Downloading video from link and extracting audio...');
+      try {
+        const res = await fetch('/api/video/fetch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error?.message || `Fetch failed (HTTP ${res.status})`);
+        populateLoadedVideo(data);
+      } catch (err) {
+        setStatus(`Video link error: ${err.message}`, true);
+      } finally {
+        el('videoLoadBtn').disabled = false;
+      }
+    };
+
+    async function synthesizeDubbedWavBlob(apiKey, text, voiceName, targetCode, signal) {
+      const textChunks = splitTextForTTS(text, 1800);
+      const pcmChunks = [];
+      let sampleRate = 24000;
+      let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
+
+      for (let i = 0; i < textChunks.length; i++) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const label = textChunks.length > 1 ? `part ${i + 1}/${textChunks.length}` : 'audio';
+        setStatus(`Step 3/4: Generating matched "${voiceName}" voice (${label})...`);
+        const res = await requestSingleTtsChunk(apiKey, textChunks[i], voiceName, targetCode);
+        pcmChunks.push(res.pcm);
+        sampleRate = res.sampleRate || sampleRate;
+        usedModel = res.usedModel;
+      }
+      return { wavBlob: concatPcmChunksToWav(pcmChunks, sampleRate, 120), usedModel };
+    }
+
+    el('cancelDubBtn').onclick = () => {
+      if (!videoDubAbort) return;
+      videoDubCancelled = true;
+      el('cancelDubBtn').disabled = true;
+      el('cancelDubBtn').textContent = 'Cancelling...';
+      setStatus('Cancelling video dubbing...');
+      videoDubAbort.abort();
+    };
+
+    el('dubVideoBtn').onclick = async () => {
+      if (!videoJob) {
+        setStatus('Upload a video file or load a video link first.', true);
+        return;
+      }
+      const apiKey = localStorage.getItem('lv_gemini_key') || '';
+      if (!apiKey && !serverHasKey) {
+        openSettings();
+        setStatus('Please add your Gemini API key first (or set GEMINI_API_KEY on Render).', true);
+        return;
+      }
+
+      const tgtLang = el('videoTargetLang').value;
+      const targetCode = langCodeMap[tgtLang] || 'en-US';
+      const matchMode = el('videoDurationMode').value || 'stretch';
+      const btn = el('dubVideoBtn');
+      const cancelBtn = el('cancelDubBtn');
+      videoDubCancelled = false;
+      videoDubAbort = new AbortController();
+      const signal = videoDubAbort.signal;
+
+      btn.disabled = true;
+      btn.textContent = 'Dubbing...';
+      cancelBtn.classList.remove('hidden');
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = 'Cancel';
+      el('videoDownloadBtn').classList.add('hidden');
+      el('videoDurationSummary').classList.add('hidden');
+
+      try {
+        // Step 1: Fetch extracted audio WAV from server
+        setStatus('Step 1/4: Loading extracted audio track...');
+        const audioRes = await fetch(videoJob.audioUrl, { signal });
+        if (!audioRes.ok) throw new Error('Could not load extracted audio track from server.');
+        const sourceWavBlob = await audioRes.blob();
+
+        // Step 2: Chunk, auto-detect source language + speaker gender, and translate
+        let chunks = [{ blob: sourceWavBlob, startSec: 0, endSec: videoJob.duration || 0, totalDuration: videoJob.duration || 0 }];
+        try {
+          chunks = await splitAudioIntoWavChunks(sourceWavBlob, 45);
+        } catch (splitErr) {
+          console.warn('Video audio chunking fallback:', splitErr);
+        }
+
+        const allTranscripts = [];
+        const allTranslations = [];
+        const allSegments = [];
+        let detectedSourceLang = 'Unknown';
+        let activeVoice = videoSelectedVoice || 'Orus';
+        let activeGender = videoVoiceGender;
+
+        for (let i = 0; i < chunks.length; i++) {
+          if (videoDubCancelled || signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          const chunk = chunks[i];
+          const chunkDur = Math.max(0.5, (chunk.endSec && chunk.endSec > chunk.startSec) ? (chunk.endSec - chunk.startSec) : (videoJob.duration || 45));
+          const label = chunks.length > 1 ? `part ${i + 1}/${chunks.length}` : 'full video audio';
+          setStatus(`Step 2/4: Detecting source language & timestamping dialogues (${label}) into ${tgtLang}...`);
+          btn.textContent = chunks.length > 1 ? `Translating ${i + 1}/${chunks.length}...` : 'Translating...';
+
+          const isFirst = i === 0;
+          const instruction = [
+            `You are dubbing ${label} (duration ${chunkDur.toFixed(1)}s) of a video into ${tgtLang}.`,
+            'Identify the spoken source language, transcribe EVERY SINGLE WORD verbatim without skipping or summarizing, and split the speech into natural dialogue segments with exact start and end timestamps (in seconds relative to the start of THIS audio chunk, from 0.0 to ' + chunkDur.toFixed(1) + ').',
+            `Translate each dialogue segment concisely and naturally into ${tgtLang} so its spoken duration matches the original dialogue duration (end - start).`,
+            'Respond strictly as JSON:',
+            '{',
+            '  "sourceLanguage": "detected language name",',
+            '  "transcript": "complete verbatim transcript",',
+            '  "translation": "complete natural translation in ' + tgtLang + '",',
+            '  "segments": [ { "start": 0.0, "end": 3.5, "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
+            isFirst
+              ? '  "voiceProfile": { "gender": "male | female | neutral", "pitch": "low | medium | high", "matchedGeminiVoice": "exact voice name from list below" }'
+              : '  "voiceProfile": {}',
+            '}',
+            isFirst
+              ? 'CRITICAL GENDER RULE: Carefully listen to the main speaker. If male, choose matchedGeminiVoice ONLY from MALE voices. If female, choose ONLY from FEMALE voices.\n' +
+                'MALE voices: ' + GEMINI_VOICES.filter(v => v.gender === 'male').map(v => `${v.name} (${v.pitch})`).join('; ') + '\n' +
+                'FEMALE voices: ' + GEMINI_VOICES.filter(v => v.gender === 'female').map(v => `${v.name} (${v.pitch})`).join('; ')
+              : ''
+          ].filter(Boolean).join('\n');
+
+          const base64Audio = await blobToBase64(chunk.blob);
+          const { data } = await callGeminiWithRetry(apiKey, {
+            contents: [{
+              parts: [
+                { text: instruction },
+                { inlineData: { mimeType: 'audio/wav', data: base64Audio } }
+              ]
+            }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  sourceLanguage: { type: 'STRING' },
+                  transcript: { type: 'STRING' },
+                  translation: { type: 'STRING' },
+                  segments: {
+                    type: 'ARRAY',
+                    items: {
+                      type: 'OBJECT',
+                      properties: {
+                        start: { type: 'NUMBER' },
+                        end: { type: 'NUMBER' },
+                        transcript: { type: 'STRING' },
+                        translation: { type: 'STRING' }
+                      },
+                      required: ['start', 'end', 'translation']
+                    }
+                  },
+                  voiceProfile: {
+                    type: 'OBJECT',
+                    properties: {
+                      gender: { type: 'STRING', enum: ['male', 'female', 'neutral'] },
+                      pitch: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+                      matchedGeminiVoice: { type: 'STRING' }
+                    }
+                  }
+                },
+                required: ['transcript', 'translation']
+              }
+            }
+          }, signal);
+
+          const parsed = extractJsonPayload(data);
+          if (isFirst && parsed.sourceLanguage) detectedSourceLang = String(parsed.sourceLanguage).trim();
+          if (parsed.transcript) allTranscripts.push(String(parsed.transcript).trim());
+          if (parsed.translation) allTranslations.push(String(parsed.translation).trim());
+
+          const chunkSegs = normalizeSegments(parsed.segments, chunk.startSec || 0, chunkDur);
+          allSegments.push(...chunkSegs);
+
+          el('videoSourceLangDetected').textContent = detectedSourceLang;
+          el('videoTranscript').value = allTranscripts.join('\n\n');
+          el('videoTranslation').value = allTranslations.join('\n\n');
+
+          if (isFirst && videoVoiceGender === 'neutral') {
+            const vp = parsed.voiceProfile || {};
+            const rawGender = String(vp.gender || '').trim().toLowerCase();
+            const pitch = String(vp.pitch || 'medium').trim().toLowerCase();
+            const candidateObj = GEMINI_VOICES.find(
+              v => v.name.toLowerCase() === String(vp.matchedGeminiVoice || '').trim().toLowerCase()
+            );
+            const acoustic = await estimateVoiceGenderFromAudio(chunk.blob);
+            const llmGender = rawGender.startsWith('f') || rawGender === 'woman'
+              ? 'female'
+              : rawGender.startsWith('m') || rawGender === 'man'
+                ? 'male'
+                : 'neutral';
+            activeGender = llmGender !== 'neutral'
+              ? llmGender
+              : (acoustic.gender !== 'neutral' ? acoustic.gender : (candidateObj ? candidateObj.gender : 'male'));
+            if (acoustic.medianF0 !== null && acoustic.frames >= 12) {
+              if (activeGender === 'female' && acoustic.medianF0 < 135) activeGender = 'male';
+              else if (activeGender === 'male' && acoustic.medianF0 > 195) activeGender = 'female';
+            }
+
+            const safeMale = ['Charon', 'Orus', 'Fenrir', 'Algieba', 'Algenib', 'Alnilam', 'Iapetus', 'Umbriel', 'Schedar', 'Achird'];
+            const safeFemale = ['Zephyr', 'Sulafat', 'Gacrux', 'Aoede', 'Callirrhoe', 'Autonoe', 'Despina', 'Erinome', 'Laomedeia', 'Achernar'];
+            let picked = candidateObj;
+            if (activeGender === 'male') {
+              if (!picked || picked.gender !== 'male' || !safeMale.includes(picked.name)) {
+                picked = GEMINI_VOICES.find(v => v.name === (pitch === 'low' ? 'Charon' : 'Orus'));
+              }
+            } else {
+              if (!picked || picked.gender !== 'female' || !safeFemale.includes(picked.name)) {
+                picked = GEMINI_VOICES.find(v => v.name === (pitch === 'high' ? 'Zephyr' : 'Sulafat'));
+              }
+            }
+            const customVoice = (localStorage.getItem('lv_custom_voice_id') || '').trim();
+            activeVoice = customVoice || picked.name;
+            el('videoVoiceStatus').textContent = customVoice
+              ? 'Custom Replicated Voice'
+              : `Auto-matched ${activeGender} (${picked.name}${acoustic.medianF0 ? `, ${acoustic.medianF0} Hz` : ''})`;
+          }
+        }
+
+        const fullTranslation = allTranslations.join('\n\n').trim();
+        if (!fullTranslation) throw new Error('No translated speech was produced from the video.');
+
+        // Step 3: Synthesize dialogue-synced dubbed WAV matched to exact source video duration
+        btn.textContent = 'Generating voice...';
+        let wavBlob;
+        let usedTimelineSync = false;
+        if (allSegments.length > 0 && videoJob.duration > 0) {
+          const synced = await buildTimelineWavFromSegments(
+            apiKey,
+            allSegments,
+            videoJob.duration,
+            activeVoice,
+            targetCode,
+            signal,
+            'Step 3/4'
+          );
+          wavBlob = synced.wavBlob;
+          usedTimelineSync = true;
+        } else {
+          const fallback = await synthesizeDubbedWavBlob(apiKey, fullTranslation, activeVoice, targetCode, signal);
+          wavBlob = fallback.wavBlob;
+        }
+
+        // Step 4: Upload dubbed WAV to server & mux MP4 matched to exact source video duration
+        btn.textContent = 'Merging video...';
+        setStatus(`Step 4/4: Merging dubbed audio (${formatMMSS(videoJob.duration)}) into final MP4...`);
+        const serverMatchMode = usedTimelineSync ? 'pad' : matchMode;
+        const dubRes = await fetch(
+          `/api/video/dub?jobId=${encodeURIComponent(videoJob.jobId)}&targetDuration=${encodeURIComponent(videoJob.duration)}&matchMode=${encodeURIComponent(serverMatchMode)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'audio/wav' },
+            body: wavBlob,
+            signal
+          }
+        );
+        const dubData = await dubRes.json().catch(() => ({}));
+        if (!dubRes.ok) throw new Error(dubData.error?.message || `Video merge failed (HTTP ${dubRes.status})`);
+
+        const dubbedPlayer = el('videoDubbedPlayer');
+        dubbedPlayer.src = dubData.previewUrl;
+        dubbedPlayer.classList.remove('hidden');
+        dubbedPlayer.load();
+
+        const dlBtn = el('videoDownloadBtn');
+        dlBtn.href = dubData.downloadUrl;
+        dlBtn.classList.remove('hidden');
+
+        const summary = el('videoDurationSummary');
+        const syncNote = usedTimelineSync
+          ? `${allSegments.length} dialogues synced to exact source timestamps`
+          : `Speech speed: ${dubData.speedFactor.toFixed(2)}x`;
+        summary.textContent = `Source: ${formatMMSS(dubData.sourceDuration)} (${dubData.sourceDuration.toFixed(2)}s) • Dubbed: ${formatMMSS(dubData.finalDuration)} (${dubData.finalDuration.toFixed(2)}s) • ${syncNote}`;
+        summary.classList.remove('hidden');
+
+        setStatus(`Dubbed video ready! Detected ${detectedSourceLang} → ${tgtLang}, matched to ${dubData.finalDuration.toFixed(2)}s.`);
+      } catch (err) {
+        if (err.name === 'AbortError' || videoDubCancelled) {
+          setStatus('Video dubbing cancelled.');
+        } else {
+          setStatus(`Video dubbing error: ${err.message}`, true);
+        }
+      } finally {
+        videoDubAbort = null;
+        videoDubCancelled = false;
+        btn.disabled = !videoJob;
+        btn.textContent = 'Dub Video & Match Length';
+        cancelBtn.classList.add('hidden');
       }
     };
   </script>
