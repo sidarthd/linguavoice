@@ -53,19 +53,43 @@
         <label class="block text-xs text-slate-400 mb-1" for="sourceLang">Source Language</label>
         <select id="sourceLang" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="Auto-detect">Auto-detect</option>
-          <option value="English">English</option>
-          <option value="Hindi">Hindi</option>
-          <option value="Telugu">Telugu</option>
-          <option value="Spanish">Spanish</option>
-          <option value="French">French</option>
-          <option value="German">German</option>
-          <option value="Japanese">Japanese</option>
-          <option value="Korean">Korean</option>
-          <option value="Chinese (Mandarin)">Chinese (Mandarin)</option>
-          <option value="Arabic">Arabic</option>
-          <option value="Portuguese">Portuguese</option>
-          <option value="Italian">Italian</option>
-          <option value="Russian">Russian</option>
+          <optgroup label="Indian Languages">
+            <option value="Assamese">Assamese</option>
+            <option value="Bengali">Bengali</option>
+            <option value="Bodo">Bodo</option>
+            <option value="Dogri">Dogri</option>
+            <option value="Gujarati">Gujarati</option>
+            <option value="Hindi">Hindi</option>
+            <option value="Kannada">Kannada</option>
+            <option value="Kashmiri">Kashmiri</option>
+            <option value="Konkani">Konkani</option>
+            <option value="Maithili">Maithili</option>
+            <option value="Malayalam">Malayalam</option>
+            <option value="Manipuri (Meitei)">Manipuri (Meitei)</option>
+            <option value="Marathi">Marathi</option>
+            <option value="Nepali">Nepali</option>
+            <option value="Odia">Odia</option>
+            <option value="Punjabi">Punjabi</option>
+            <option value="Sanskrit">Sanskrit</option>
+            <option value="Santali">Santali</option>
+            <option value="Sindhi">Sindhi</option>
+            <option value="Tamil">Tamil</option>
+            <option value="Telugu">Telugu</option>
+            <option value="Urdu">Urdu</option>
+          </optgroup>
+          <optgroup label="International Languages">
+            <option value="English">English</option>
+            <option value="Spanish">Spanish</option>
+            <option value="French">French</option>
+            <option value="German">German</option>
+            <option value="Japanese">Japanese</option>
+            <option value="Korean">Korean</option>
+            <option value="Chinese (Mandarin)">Chinese (Mandarin)</option>
+            <option value="Arabic">Arabic</option>
+            <option value="Portuguese">Portuguese</option>
+            <option value="Italian">Italian</option>
+            <option value="Russian">Russian</option>
+          </optgroup>
         </select>
       </div>
 
@@ -78,19 +102,43 @@
       <div class="flex-1 w-full">
         <label class="block text-xs text-slate-400 mb-1" for="targetLang">Target Language</label>
         <select id="targetLang" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="Spanish">Spanish</option>
-          <option value="English">English</option>
-          <option value="Hindi">Hindi</option>
-          <option value="Telugu">Telugu</option>
-          <option value="French">French</option>
-          <option value="German">German</option>
-          <option value="Japanese">Japanese</option>
-          <option value="Korean">Korean</option>
-          <option value="Chinese (Mandarin)">Chinese (Mandarin)</option>
-          <option value="Arabic">Arabic</option>
-          <option value="Portuguese">Portuguese</option>
-          <option value="Italian">Italian</option>
-          <option value="Russian">Russian</option>
+          <optgroup label="Indian Languages">
+            <option value="Assamese">Assamese</option>
+            <option value="Bengali">Bengali</option>
+            <option value="Bodo">Bodo</option>
+            <option value="Dogri">Dogri</option>
+            <option value="Gujarati">Gujarati</option>
+            <option value="Hindi">Hindi</option>
+            <option value="Kannada">Kannada</option>
+            <option value="Kashmiri">Kashmiri</option>
+            <option value="Konkani">Konkani</option>
+            <option value="Maithili">Maithili</option>
+            <option value="Malayalam">Malayalam</option>
+            <option value="Manipuri (Meitei)">Manipuri (Meitei)</option>
+            <option value="Marathi">Marathi</option>
+            <option value="Nepali">Nepali</option>
+            <option value="Odia">Odia</option>
+            <option value="Punjabi">Punjabi</option>
+            <option value="Sanskrit">Sanskrit</option>
+            <option value="Santali">Santali</option>
+            <option value="Sindhi">Sindhi</option>
+            <option value="Tamil">Tamil</option>
+            <option value="Telugu">Telugu</option>
+            <option value="Urdu">Urdu</option>
+          </optgroup>
+          <optgroup label="International Languages">
+            <option value="Spanish" selected>Spanish</option>
+            <option value="English">English</option>
+            <option value="French">French</option>
+            <option value="German">German</option>
+            <option value="Japanese">Japanese</option>
+            <option value="Korean">Korean</option>
+            <option value="Chinese (Mandarin)">Chinese (Mandarin)</option>
+            <option value="Arabic">Arabic</option>
+            <option value="Portuguese">Portuguese</option>
+            <option value="Italian">Italian</option>
+            <option value="Russian">Russian</option>
+          </optgroup>
         </select>
       </div>
     </div>
@@ -296,9 +344,29 @@
     ];
 
     const langCodeMap = {
-      'English': 'en-US',
+      'Assamese': 'as-IN',
+      'Bengali': 'bn-IN',
+      'Bodo': 'brx-IN',
+      'Dogri': 'doi-IN',
+      'Gujarati': 'gu-IN',
       'Hindi': 'hi-IN',
+      'Kannada': 'kn-IN',
+      'Kashmiri': 'ks-IN',
+      'Konkani': 'kok-IN',
+      'Maithili': 'mai-IN',
+      'Malayalam': 'ml-IN',
+      'Manipuri (Meitei)': 'mni-IN',
+      'Marathi': 'mr-IN',
+      'Nepali': 'ne-IN',
+      'Odia': 'or-IN',
+      'Punjabi': 'pa-IN',
+      'Sanskrit': 'sa-IN',
+      'Santali': 'sat-IN',
+      'Sindhi': 'sd-IN',
+      'Tamil': 'ta-IN',
       'Telugu': 'te-IN',
+      'Urdu': 'ur-IN',
+      'English': 'en-US',
       'Spanish': 'es-ES',
       'French': 'fr-FR',
       'German': 'de-DE',
