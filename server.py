@@ -179,10 +179,24 @@ def sanitize_filename(name: str, fallback: str = "video.mp4") -> str:
     return cleaned[:100] if cleaned else fallback
 
 
+def normalize_video_url(raw_url: str) -> str:
+    cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff]", "", raw_url or "").strip()
+    cleaned = cleaned.strip("\"'`<>").strip()
+    # If extra text was pasted around a URL, extract the http(s) URL
+    m = re.search(r"https?://\S+", cleaned, re.IGNORECASE)
+    if m:
+        return m.group(0).rstrip(".,);\"'<>")
+    if re.match(r"^(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/", cleaned):
+        return f"https://{cleaned}"
+    return cleaned
+
+
 def is_safe_public_url(raw_url: str) -> tuple[bool, str]:
-    parsed = urllib.parse.urlsplit(raw_url.strip())
-    if parsed.scheme not in ("http", "https"):
-        return False, "Only http:// and https:// video links are supported."
+    normalized = normalize_video_url(raw_url)
+    parsed = urllib.parse.urlsplit(normalized)
+    if parsed.scheme.lower() not in ("http", "https"):
+        preview = (normalized[:60] + "…") if len(normalized) > 60 else normalized
+        return False, f"Only http:// and https:// video links are supported (received: {preview!r})."
     host = parsed.hostname
     if not host:
         return False, "Invalid video URL hostname."
@@ -636,7 +650,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"error": {"message": "Invalid JSON body."}})
             return
-        video_url = str(req_data.get("url") or "").strip()
+        video_url = normalize_video_url(str(req_data.get("url") or ""))
         ok, reason = is_safe_public_url(video_url)
         if not ok:
             self._send_json(400, {"error": {"message": reason}})
