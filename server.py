@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 import json
 import mimetypes
@@ -24,6 +25,9 @@ JOBS_DIR = Path(tempfile.gettempdir()) / "linguavoice_jobs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+YTDLP_COOKIES_B64 = os.environ.get("YTDLP_COOKIES_B64", "").strip()
+YTDLP_COOKIES = os.environ.get("YTDLP_COOKIES", "").strip()
+YTDLP_PROXY = os.environ.get("YTDLP_PROXY", "").strip()
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts"
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB max per Gemini JSON request
@@ -380,6 +384,23 @@ def download_direct_video(url: str, dest_path: Path) -> str:
     return sanitize_filename(filename, "video.mp4")
 
 
+def prepare_ytdlp_cookies_file() -> Path | None:
+    if not YTDLP_COOKIES_B64 and not YTDLP_COOKIES:
+        return None
+    try:
+        PYDEPS_DIR.mkdir(parents=True, exist_ok=True)
+        cookies_path = PYDEPS_DIR / "yt_cookies.txt"
+        raw_bytes = base64.b64decode(YTDLP_COOKIES_B64) if YTDLP_COOKIES_B64 else YTDLP_COOKIES.encode("utf-8")
+        cookies_path.write_bytes(raw_bytes)
+        try:
+            os.chmod(cookies_path, 0o600)
+        except OSError:
+            pass
+        return cookies_path
+    except Exception:
+        return None
+
+
 def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tuple[Path, str]:
     ytdlp_cmd = get_ytdlp_cmd(auto_install=True)
     if not ytdlp_cmd:
@@ -404,6 +425,11 @@ def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tupl
     ]
     if ffmpeg_bin:
         base_args.extend(["--ffmpeg-location", ffmpeg_bin])
+    if YTDLP_PROXY:
+        base_args.extend(["--proxy", YTDLP_PROXY])
+    cookies_file = prepare_ytdlp_cookies_file() if is_youtube else None
+    if cookies_file:
+        base_args.extend(["--cookies", str(cookies_file)])
 
     # Retry YouTube with alternate player clients to avoid datacenter/default-client rejections
     attempts: list[list[str]] = (
@@ -577,6 +603,8 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
                         "ffmpeg": get_ffmpeg_bin() is not None,
                         "ytdlp": yt_ready,
                         "ytdlpError": "" if yt_ready else _last_ytdlp_error,
+                        "cookiesConfigured": bool(YTDLP_COOKIES_B64 or YTDLP_COOKIES),
+                        "proxyConfigured": bool(YTDLP_PROXY),
                         "python": sys.executable,
                     },
                 },
