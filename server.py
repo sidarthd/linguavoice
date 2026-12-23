@@ -386,9 +386,13 @@ def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tupl
         detail = f" ({_last_ytdlp_error})" if _last_ytdlp_error else ""
         raise RuntimeError(f"yt-dlp is not available on the server{detail}. Direct video (.mp4/.webm) links or file uploads still work.")
     out_tpl = str(job_dir / "source.%(ext)s")
-    cmd = [
+    is_youtube = bool(re.search(r"(youtube\.com|youtu\.be)", url, re.IGNORECASE))
+
+    base_args = [
         *ytdlp_cmd,
         "--no-playlist",
+        "--no-warnings",
+        "--geo-bypass",
         "--max-filesize",
         "150M",
         "-f",
@@ -399,12 +403,44 @@ def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tupl
         out_tpl,
     ]
     if ffmpeg_bin:
-        cmd.extend(["--ffmpeg-location", ffmpeg_bin])
-    cmd.append(url)
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180, env=_ytdlp_env())
-    if proc.returncode != 0:
+        base_args.extend(["--ffmpeg-location", ffmpeg_bin])
+
+    # Retry YouTube with alternate player clients to avoid datacenter/default-client rejections
+    attempts: list[list[str]] = (
+        [
+            [],
+            ["--extractor-args", "youtube:player_client=android,web"],
+            ["--extractor-args", "youtube:player_client=tv,ios"],
+            ["--extractor-args", "youtube:player_client=mweb"],
+        ]
+        if is_youtube
+        else [[]]
+    )
+
+    last_line = "yt-dlp failed to download this URL."
+    succeeded = False
+    for extra in attempts:
+        cmd = [*base_args, *extra, url]
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180, env=_ytdlp_env())
+        if proc.returncode == 0:
+            succeeded = True
+            break
         err_msg = (proc.stderr or proc.stdout or "").strip()
-        last_line = err_msg.splitlines()[-1] if err_msg else "yt-dlp failed to download this URL."
+        if err_msg:
+            last_line = err_msg.splitlines()[-1]
+        # Clean partial files before retrying
+        for partial in job_dir.glob("source.*"):
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+
+    if not succeeded:
+        if is_youtube and re.search(r"video unavailable|not available|sign in|bot|confirm you", last_line, re.IGNORECASE):
+            raise RuntimeError(
+                f"YouTube blocked or restricted this video from the cloud server ({last_line}). "
+                "Please download the video on your device and use 'Choose Video File' (or paste a direct .mp4 link) instead."
+            )
         raise RuntimeError(f"Could not download video link: {last_line}")
     candidates = [p for p in job_dir.glob("source.*") if p.suffix.lower() not in (".part", ".ytdl", ".wav")]
     if not candidates:
