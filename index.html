@@ -1834,12 +1834,15 @@
           }
 
           const isMissing = res.status === 404 || /not found|not supported|deprecated|retired|no longer available/i.test(msg);
-          const isDailyQuota = /per day|daily|free_tier_requests/i.test(msg);
-          const isBusy = !isDailyQuota && (res.status === 503 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit/i.test(msg));
+          const isDailyQuota = /per day|daily/i.test(msg);
+          const isBusy = !isDailyQuota && (res.status === 503 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit|per minute/i.test(msg));
           lastErr = new Error(`${model}: ${msg}`);
           if (isMissing || isDailyQuota) break;
           if (!isBusy) throw lastErr;
-          await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+          const retryMatch = msg.match(/retry in\s*([\d.]+)\s*s/i);
+          const waitSec = retryMatch ? Math.min(65, Math.ceil(parseFloat(retryMatch[1])) + 1) : 2 * (attempt + 1);
+          setStatus(`TTS rate limit on ${model} — waiting ${waitSec}s before retrying...`);
+          await new Promise(r => setTimeout(r, waitSec * 1000));
         }
         if (inlineAudio) break;
       }
