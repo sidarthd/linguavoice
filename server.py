@@ -435,39 +435,70 @@ def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tupl
     attempts: list[list[str]] = (
         [
             [],
-            ["--extractor-args", "youtube:player_client=android,web"],
-            ["--extractor-args", "youtube:player_client=tv,ios"],
-            ["--extractor-args", "youtube:player_client=mweb"],
+            ["--extractor-args", "youtube:player_client=web_safari,web"],
+            ["--extractor-args", "youtube:player_client=android_vr"],
+            ["--extractor-args", "youtube:player_client=tv"],
         ]
         if is_youtube
         else [[]]
     )
 
+    first_err = ""
     last_line = "yt-dlp failed to download this URL."
     succeeded = False
-    for extra in attempts:
-        cmd = [*base_args, *extra, url]
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180, env=_ytdlp_env())
-        if proc.returncode == 0:
-            succeeded = True
-            break
-        err_msg = (proc.stderr or proc.stdout or "").strip()
-        if err_msg:
-            last_line = err_msg.splitlines()[-1]
-        # Clean partial files before retrying
-        for partial in job_dir.glob("source.*"):
-            try:
-                partial.unlink()
-            except OSError:
-                pass
+    upgraded_once = False
+
+    def run_attempts() -> None:
+        nonlocal first_err, last_line, succeeded, upgraded_once
+        for extra in attempts:
+            cmd = [*base_args, *extra, url]
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180, env=_ytdlp_env())
+            if proc.returncode == 0:
+                succeeded = True
+                return
+            err_msg = (proc.stderr or proc.stdout or "").strip()
+            if err_msg:
+                line = err_msg.splitlines()[-1]
+                if not first_err:
+                    first_err = line
+                last_line = line
+                # Auto-upgrade stale yt-dlp zipapp once if YouTube extractor changed
+                if (
+                    not upgraded_once
+                    and YTDLP_ZIPAPP.exists()
+                    and re.search(r"failed to extract any player response|please report this issue|yt-dlp -U", err_msg, re.IGNORECASE)
+                ):
+                    upgraded_once = True
+                    try:
+                        subprocess.run(
+                            [sys.executable, str(YTDLP_ZIPAPP), "-U"],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            timeout=60,
+                            env=_ytdlp_env(),
+                        )
+                    except Exception:
+                        pass
+            # Clean partial files before retrying
+            for partial in job_dir.glob("source.*"):
+                try:
+                    partial.unlink()
+                except OSError:
+                    pass
+
+    run_attempts()
+    if not succeeded and upgraded_once:
+        run_attempts()
 
     if not succeeded:
-        if is_youtube and re.search(r"video unavailable|not available|sign in|bot|confirm you", last_line, re.IGNORECASE):
+        summary_err = first_err if (first_err and first_err != last_line) else last_line
+        if is_youtube and re.search(r"video unavailable|not available|sign in|bot|confirm you|failed to extract any player response", summary_err, re.IGNORECASE):
             raise RuntimeError(
-                f"YouTube blocked or restricted this video from the cloud server ({last_line}). "
+                f"YouTube blocked or restricted this video from the cloud server ({summary_err}). "
                 "Please download the video on your device and use 'Choose Video File' (or paste a direct .mp4 link) instead."
             )
-        raise RuntimeError(f"Could not download video link: {last_line}")
+        raise RuntimeError(f"Could not download video link: {summary_err}")
     candidates = [p for p in job_dir.glob("source.*") if p.suffix.lower() not in (".part", ".ytdl", ".wav")]
     if not candidates:
         raise RuntimeError("Downloaded video file was not found.")
