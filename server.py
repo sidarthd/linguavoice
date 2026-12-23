@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -62,22 +63,98 @@ def get_ffmpeg_bin() -> str | None:
         return None
 
 
+PYDEPS_DIR = Path(tempfile.gettempdir()) / "lv_pydeps"
+YTDLP_ZIPAPP = PYDEPS_DIR / "yt-dlp"
+YTDLP_RELEASE_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+_ytdlp_lock = threading.Lock()
+_ytdlp_install_attempted = False
 _last_ytdlp_error: str = ""
 
 
-def get_ytdlp_cmd() -> list[str] | None:
-    global _last_ytdlp_error
+def _ytdlp_env() -> dict[str, str]:
+    env = os.environ.copy()
+    if PYDEPS_DIR.exists():
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{PYDEPS_DIR}{os.pathsep}{existing}" if existing else str(PYDEPS_DIR)
+    return env
+
+
+def _probe_existing_ytdlp() -> list[str] | None:
+    if YTDLP_ZIPAPP.exists() and YTDLP_ZIPAPP.stat().st_size > 100_000:
+        return [sys.executable, str(YTDLP_ZIPAPP)]
     found = shutil.which("yt-dlp")
     if found:
-        _last_ytdlp_error = ""
         return [found]
+    if PYDEPS_DIR.exists() and str(PYDEPS_DIR) not in sys.path:
+        sys.path.insert(0, str(PYDEPS_DIR))
     try:
         import yt_dlp  # noqa: F401  # type: ignore
 
-        _last_ytdlp_error = ""
         return [sys.executable, "-m", "yt_dlp"]
     except Exception as err:
+        global _last_ytdlp_error
         _last_ytdlp_error = f"{type(err).__name__}: {err}"
+        return None
+
+
+def get_ytdlp_cmd(auto_install: bool = False) -> list[str] | None:
+    global _last_ytdlp_error, _ytdlp_install_attempted
+    cmd = _probe_existing_ytdlp()
+    if cmd:
+        _last_ytdlp_error = ""
+        return cmd
+    if not auto_install:
+        return None
+
+    with _ytdlp_lock:
+        cmd = _probe_existing_ytdlp()
+        if cmd:
+            _last_ytdlp_error = ""
+            return cmd
+        if _ytdlp_install_attempted:
+            return None
+        _ytdlp_install_attempted = True
+        PYDEPS_DIR.mkdir(parents=True, exist_ok=True)
+        errors: list[str] = []
+
+        # 1. Try downloading official standalone pure-Python yt-dlp zipapp (zero extra deps)
+        try:
+            req = urllib.request.Request(YTDLP_RELEASE_URL, headers={"User-Agent": "LinguaVoice/1.1"})
+            tmp_path = PYDEPS_DIR / "yt-dlp.tmp"
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = resp.read()
+            if len(data) < 100_000:
+                raise RuntimeError(f"Unexpected small download ({len(data)} bytes)")
+            tmp_path.write_bytes(data)
+            try:
+                os.chmod(tmp_path, 0o755)
+            except OSError:
+                pass
+            tmp_path.replace(YTDLP_ZIPAPP)
+            _last_ytdlp_error = ""
+            return [sys.executable, str(YTDLP_ZIPAPP)]
+        except Exception as err:
+            errors.append(f"zipapp: {type(err).__name__}: {err}")
+
+        # 2. Fallback: install via pip into writable /tmp/lv_pydeps
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--target", str(PYDEPS_DIR), "-U", "yt-dlp"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=120,
+            )
+            if proc.returncode == 0:
+                cmd = _probe_existing_ytdlp()
+                if cmd:
+                    _last_ytdlp_error = ""
+                    return cmd
+            errors.append(f"pip rc={proc.returncode}: {(proc.stderr or proc.stdout or '').strip()[-200:]}")
+        except Exception as err:
+            errors.append(f"pip: {type(err).__name__}: {err}")
+
+        _last_ytdlp_error = " | ".join(errors)
         return None
 
 
@@ -290,9 +367,10 @@ def download_direct_video(url: str, dest_path: Path) -> str:
 
 
 def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tuple[Path, str]:
-    ytdlp_cmd = get_ytdlp_cmd()
+    ytdlp_cmd = get_ytdlp_cmd(auto_install=True)
     if not ytdlp_cmd:
-        raise RuntimeError("yt-dlp is not installed on the server. Direct video (.mp4/.webm) links or file uploads still work.")
+        detail = f" ({_last_ytdlp_error})" if _last_ytdlp_error else ""
+        raise RuntimeError(f"yt-dlp is not available on the server{detail}. Direct video (.mp4/.webm) links or file uploads still work.")
     out_tpl = str(job_dir / "source.%(ext)s")
     cmd = [
         *ytdlp_cmd,
@@ -309,7 +387,7 @@ def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tupl
     if ffmpeg_bin:
         cmd.extend(["--ffmpeg-location", ffmpeg_bin])
     cmd.append(url)
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180, env=_ytdlp_env())
     if proc.returncode != 0:
         err_msg = (proc.stderr or proc.stdout or "").strip()
         last_line = err_msg.splitlines()[-1] if err_msg else "yt-dlp failed to download this URL."
