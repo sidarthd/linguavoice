@@ -6,6 +6,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -68,7 +69,7 @@ def get_ytdlp_cmd() -> list[str] | None:
     try:
         import yt_dlp  # noqa: F401  # type: ignore
 
-        return ["python3", "-m", "yt_dlp"]
+        return [sys.executable, "-m", "yt_dlp"]
     except Exception:
         return None
 
