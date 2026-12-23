@@ -62,15 +62,22 @@ def get_ffmpeg_bin() -> str | None:
         return None
 
 
+_last_ytdlp_error: str = ""
+
+
 def get_ytdlp_cmd() -> list[str] | None:
+    global _last_ytdlp_error
     found = shutil.which("yt-dlp")
     if found:
+        _last_ytdlp_error = ""
         return [found]
     try:
         import yt_dlp  # noqa: F401  # type: ignore
 
+        _last_ytdlp_error = ""
         return [sys.executable, "-m", "yt_dlp"]
-    except Exception:
+    except Exception as err:
+        _last_ytdlp_error = f"{type(err).__name__}: {err}"
         return None
 
 
@@ -431,6 +438,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/config":
+            yt_ready = get_ytdlp_cmd() is not None
             self._send_json(
                 200,
                 {
@@ -439,7 +447,9 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
                     "defaultTtsModel": DEFAULT_TTS_MODEL,
                     "videoDubbing": {
                         "ffmpeg": get_ffmpeg_bin() is not None,
-                        "ytdlp": get_ytdlp_cmd() is not None,
+                        "ytdlp": yt_ready,
+                        "ytdlpError": "" if yt_ready else _last_ytdlp_error,
+                        "python": sys.executable,
                     },
                 },
             )
