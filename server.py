@@ -351,7 +351,7 @@ def mux_dubbed_video(
     # Fast stream copy first; fall back to H.264 re-encode if container/codec rejects copy
     proc = run_mux(["-c:v", "copy"])
     if proc.returncode != 0 or not output_video.exists():
-        proc = run_mux(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
+        proc = run_mux(["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "24", "-pix_fmt", "yuv420p"])
     if proc.returncode != 0 or not output_video.exists():
         raise RuntimeError(proc.stderr.strip() or "Failed to merge dubbed audio with video.")
 
