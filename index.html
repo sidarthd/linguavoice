@@ -2225,19 +2225,27 @@
     el('videoLockFemale').onclick = () => setVideoVoiceLock('female', 'Sulafat', 'Locked Female');
 
     function populateLoadedVideo(info) {
-      videoJob = info;
+      if (!info || !info.jobId || !info.videoUrl) {
+        throw new Error('Server returned an unexpected video response. Refresh and try again.');
+      }
+      const dur = Number.isFinite(Number(info.duration)) ? Number(info.duration) : 0;
+      const safeInfo = { ...info, duration: dur, filename: info.filename || 'video.mp4' };
+      videoJob = safeInfo;
       const srcPlayer = el('videoSourcePlayer');
-      srcPlayer.src = info.videoUrl;
+      srcPlayer.src = safeInfo.videoUrl;
       srcPlayer.classList.remove('hidden');
       srcPlayer.load();
-      el('videoSourceMeta').textContent = `${info.filename} • Duration: ${formatMMSS(info.duration)} (${info.duration.toFixed(2)}s)`;
+      el('videoSourceMeta').textContent = dur > 0
+        ? `${safeInfo.filename} • Duration: ${formatMMSS(dur)} (${dur.toFixed(2)}s)`
+        : `${safeInfo.filename} • Duration: unknown`;
       el('videoSourceMeta').classList.remove('hidden');
       el('dubVideoBtn').disabled = false;
       el('videoDubbedPlayer').classList.add('hidden');
       el('videoDubbedPlayer').removeAttribute('src');
       el('videoDownloadBtn').classList.add('hidden');
       el('videoDurationSummary').classList.add('hidden');
-      setStatus(`Loaded video "${info.filename}" (${formatMMSS(info.duration)}). Choose target language and click "Dub Video & Match Length".`);
+      const durMsg = dur > 0 ? ` (${formatMMSS(dur)})` : '';
+      setStatus(`Loaded video "${safeInfo.filename}"${durMsg}. Choose target language and click "Dub Video & Match Length".`);
     }
 
     el('videoFileInput').onchange = async e => {
@@ -2257,6 +2265,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error?.message || `Upload failed (HTTP ${res.status})`);
+        if (!data.jobId || !data.videoUrl) throw new Error('Server did not return valid video metadata. Ensure Render is running the latest Python server.');
         populateLoadedVideo(data);
       } catch (err) {
         setStatus(`Video upload error: ${err.message}`, true);
@@ -2282,6 +2291,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error?.message || `Fetch failed (HTTP ${res.status})`);
+        if (!data.jobId || !data.videoUrl) throw new Error('Server did not return valid video metadata. Ensure Render is running the latest Python server.');
         populateLoadedVideo(data);
       } catch (err) {
         setStatus(`Video link error: ${err.message}`, true);
