@@ -508,6 +508,7 @@ def download_with_ytdlp(url: str, job_dir: Path, ffmpeg_bin: str | None) -> tupl
 
 class LinguaVoiceHandler(BaseHTTPRequestHandler):
     server_version = "LinguaVoice/1.1"
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args) -> None:
         print(f"[{self.log_date_time_string()}] {self.address_string()} {format % args}")
@@ -518,13 +519,17 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+            self.wfile.flush()
         except BrokenPipeError:
             pass
+        finally:
+            self.close_connection = True
 
     def _send_file(self, path: Path, content_type: str, download_name: str | None = None) -> None:
         if not path.exists() or not path.is_file():
