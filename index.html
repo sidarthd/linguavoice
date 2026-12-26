@@ -232,6 +232,14 @@
             <button id="forceFemaleBtn" type="button" title="Switch to female voice (Sulafat)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-pink-600 border border-slate-700 text-[11px] text-slate-200 transition shrink-0">Female</button>
           </div>
 
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <label class="text-slate-400 shrink-0" for="ttsSyncMode">TTS Quota Mode:</label>
+            <select id="ttsSyncMode" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
+              <option value="save">Save quota (1 req, match total length)</option>
+              <option value="dialogue">Exact dialogue sync (1 req per line)</option>
+            </select>
+          </div>
+
           <div class="grid grid-cols-2 gap-2 text-xs text-slate-400">
             <div class="truncate">Pitch: <span id="traitPitch" class="text-slate-200">—</span></div>
             <div class="truncate">Pace: <span id="traitPace" class="text-slate-200">—</span></div>
@@ -304,8 +312,9 @@
           <div>
             <label class="block text-xs text-slate-400 mb-1" for="videoDurationMode">Duration Sync Mode</label>
             <select id="videoDurationMode" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="stretch">Match exact length (auto speed)</option>
-              <option value="pad">Keep natural speed (pad/trim)</option>
+              <option value="stretch">Save quota (1 req, match exact length)</option>
+              <option value="dialogue">Exact dialogue sync (1 req per line)</option>
+              <option value="pad">Save quota (1 req, natural speed)</option>
             </select>
           </div>
 
@@ -2003,8 +2012,10 @@
 
     // Synthesize FULL translated text (per-dialogue timeline synced when source audio timestamps exist)
     async function speakWithGeminiTTS(apiKey, text, voiceName, targetCode) {
-      const hasTimeline = sourceAudioSegments.length > 0 && sourceAudioDurationSec > 0;
-      const cacheKey = `${voiceName}|${targetCode}|${hasTimeline ? 'timeline' : 'plain'}|${sourceAudioDurationSec}|${text}`;
+      const ttsMode = el('ttsSyncMode')?.value || 'save';
+      const hasTimeline = ttsMode === 'dialogue' && sourceAudioSegments.length > 0 && sourceAudioDurationSec > 0;
+      const shouldFitTotal = ttsMode === 'save' && sourceAudioDurationSec > 0;
+      const cacheKey = `${voiceName}|${targetCode}|${ttsMode}|${sourceAudioDurationSec}|${text}`;
       let audioBlob = cachedTtsKey === cacheKey ? cachedTtsBlob : null;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
 
@@ -2022,12 +2033,12 @@
           audioBlob = synced.wavBlob;
           usedModel = synced.usedModel;
         } else {
-          const textChunks = splitTextForTTS(text, 1800);
+          const textChunks = splitTextForTTS(text, 4000);
           const pcmChunks = [];
           let sampleRate = 24000;
 
           for (let i = 0; i < textChunks.length; i++) {
-            const label = textChunks.length > 1 ? `chunk ${i + 1}/${textChunks.length}` : 'audio';
+            const label = textChunks.length > 1 ? `chunk ${i + 1}/${textChunks.length}` : '1 request';
             setStatus(`Generating matched "${voiceName}" voice (${label})...`);
             const res = await requestSingleTtsChunk(apiKey, textChunks[i], voiceName, targetCode);
             pcmChunks.push(res.pcm);
@@ -2035,7 +2046,19 @@
             usedModel = res.usedModel;
           }
 
-          audioBlob = concatPcmChunksToWav(pcmChunks, sampleRate, 120);
+          if (shouldFitTotal && pcmChunks.length > 0) {
+            const merged = concatPcmChunksToWav(pcmChunks, sampleRate, 120);
+            const rawBytes = new Uint8Array(await merged.arrayBuffer());
+            const parsed = parseWavBytes(rawBytes);
+            if (parsed) {
+              const fittedPcm = timeStretchPcm16(parsed.pcm, parsed.sampleRate, sourceAudioDurationSec);
+              audioBlob = pcm16ToWavBlob(fittedPcm, parsed.sampleRate, 1);
+            } else {
+              audioBlob = merged;
+            }
+          } else {
+            audioBlob = concatPcmChunksToWav(pcmChunks, sampleRate, 120);
+          }
         }
         cachedTtsKey = cacheKey;
         cachedTtsBlob = audioBlob;
@@ -2057,14 +2080,22 @@
       const isCustom = /^voice(key)?_/i.test(String(voiceName || '').trim());
       el('voiceMatchMode').textContent = isCustom
         ? 'Custom Replicated Voice'
-        : (hasTimeline ? `Synced ${sourceAudioSegments.length} dialogues (${voiceName})` : `Gemini TTS (${voiceName})`);
+        : (hasTimeline
+          ? `Synced ${sourceAudioSegments.length} dialogues (${voiceName})`
+          : shouldFitTotal
+            ? `Quota-Saver (${voiceName})`
+            : `Gemini TTS (${voiceName})`);
       el('stopBtn').classList.remove('hidden');
       player.onended = () => {
         el('stopBtn').classList.add('hidden');
         setStatus(`Finished playing full "${voiceName}" audio.`);
       };
       await player.play();
-      const syncInfo = hasTimeline ? ` • matched to ${formatMMSS(sourceAudioDurationSec)} (${sourceAudioSegments.length} dialogues)` : '';
+      const syncInfo = hasTimeline
+        ? ` • matched to ${formatMMSS(sourceAudioDurationSec)} (${sourceAudioSegments.length} dialogues)`
+        : shouldFitTotal
+          ? ` • 1-request quota-saver, matched to ${formatMMSS(sourceAudioDurationSec)}`
+          : '';
       setStatus(`Playing translated audio in "${voiceName}" voice (${usedModel})${syncInfo}!`);
     }
 
@@ -2313,7 +2344,7 @@
     };
 
     async function synthesizeDubbedWavBlob(apiKey, text, voiceName, targetCode, signal) {
-      const textChunks = splitTextForTTS(text, 1800);
+      const textChunks = splitTextForTTS(text, 4000);
       const pcmChunks = [];
       let sampleRate = 24000;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
@@ -2519,11 +2550,11 @@
         const fullTranslation = allTranslations.join('\n\n').trim();
         if (!fullTranslation) throw new Error('No translated speech was produced from the video.');
 
-        // Step 3: Synthesize dialogue-synced dubbed WAV matched to exact source video duration
+        // Step 3: Default to 1-request Quota-Saver TTS (exact dialogue sync only when selected)
         btn.textContent = 'Generating voice...';
         let wavBlob;
         let usedTimelineSync = false;
-        if (allSegments.length > 0 && videoJob.duration > 0) {
+        if (matchMode === 'dialogue' && allSegments.length > 0 && videoJob.duration > 0) {
           const synced = await buildTimelineWavFromSegments(
             apiKey,
             allSegments,
