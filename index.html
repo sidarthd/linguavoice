@@ -235,8 +235,8 @@
           <div class="flex items-center justify-between gap-2 text-xs">
             <label class="text-slate-400 shrink-0" for="ttsSyncMode">TTS Quota Mode:</label>
             <select id="ttsSyncMode" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
+              <option value="dialogue" selected>Exact dialogue sync (1 req per line)</option>
               <option value="save">Save quota (1 req, match total length)</option>
-              <option value="dialogue">Exact dialogue sync (1 req per line)</option>
             </select>
           </div>
 
@@ -312,8 +312,8 @@
           <div>
             <label class="block text-xs text-slate-400 mb-1" for="videoDurationMode">Duration Sync Mode</label>
             <select id="videoDurationMode" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="dialogue" selected>Exact dialogue sync (1 req per line)</option>
               <option value="stretch">Save quota (1 req, match exact length)</option>
-              <option value="dialogue">Exact dialogue sync (1 req per line)</option>
               <option value="pad">Save quota (1 req, natural speed)</option>
             </select>
           </div>
@@ -1951,34 +1951,40 @@
       return out;
     }
 
-    // Pitch-preserving Hanning-windowed OLA time-stretch of PCM16 mono bytes to exact targetDurationSec
-    function timeStretchPcm16(pcmBytes, sampleRate, targetDurationSec) {
-      const targetSamples = Math.max(1, Math.round(targetDurationSec * sampleRate));
-      const inSamples = Math.floor(pcmBytes.length / 2);
-      if (inSamples === 0) return new Uint8Array(targetSamples * 2);
+    // Trim leading/trailing silence from synthesized TTS PCM16 so spoken words fill exact [start, end] duration
+    function trimSilencePcm16(pcmBytes, sampleRate, threshold = 0.006, padMs = 15) {
+      const totalSamples = Math.floor(pcmBytes.length / 2);
+      if (totalSamples < 64) return pcmBytes;
+      const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+      const threshInt = Math.round(threshold * 32768);
 
-      const ratio = inSamples / targetSamples; // > 1 speeds up, < 1 slows down
-      // Already within 1.5% -> just pad/trim to exact sample count
-      if (Math.abs(ratio - 1.0) <= 0.015) {
-        const exact = new Uint8Array(targetSamples * 2);
-        exact.set(pcmBytes.subarray(0, Math.min(pcmBytes.length, exact.length)), 0);
-        return exact;
+      let first = 0;
+      while (first < totalSamples && Math.abs(view.getInt16(first * 2, true)) < threshInt) {
+        first++;
+      }
+      if (first >= totalSamples) return pcmBytes; // all silent
+
+      let last = totalSamples - 1;
+      while (last > first && Math.abs(view.getInt16(last * 2, true)) < threshInt) {
+        last--;
       }
 
-      const inView = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
-      const src = new Float32Array(inSamples);
-      for (let i = 0; i < inSamples; i++) {
-        src[i] = inView.getInt16(i * 2, true) / 32768;
-      }
+      const padSamples = Math.round(sampleRate * (padMs / 1000));
+      const startSample = Math.max(0, first - padSamples);
+      const endSample = Math.min(totalSamples, last + 1 + padSamples);
+      return pcmBytes.subarray(startSample * 2, endSample * 2);
+    }
 
-      // Clamp speed adjustment to [0.45x, 2.3x] for intelligible natural speech
-      const clampedRatio = Math.max(0.45, Math.min(2.3, ratio));
-      const stretchedLen = Math.max(1, Math.round(inSamples / clampedRatio));
+    // Single-pass Hanning-windowed OLA time-stretch of Float32Array to exact targetSamples
+    function olaStretchFloat32(src, targetSamples) {
+      const inSamples = src.length;
+      if (inSamples === 0 || targetSamples <= 0) return new Float32Array(Math.max(1, targetSamples));
       const out = new Float32Array(targetSamples);
       const norm = new Float32Array(targetSamples);
 
-      const winSize = 1024;
-      const outHop = 256; // 75% overlap for smooth speech
+      const ratio = inSamples / targetSamples; // > 1 speeds up, < 1 slows down
+      const winSize = Math.min(1024, Math.max(64, Math.min(inSamples, targetSamples) >> 1));
+      const outHop = Math.max(16, Math.round(winSize / 4)); // 75% overlap
       const win = new Float32Array(winSize);
       for (let i = 0; i < winSize; i++) {
         win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winSize - 1)));
@@ -1986,13 +1992,16 @@
 
       let outPos = 0;
       let frameIdx = 0;
-      while (outPos < Math.min(stretchedLen, targetSamples)) {
-        const inPos = Math.round(frameIdx * outHop * clampedRatio);
-        if (inPos >= inSamples) break;
+      while (outPos < targetSamples) {
+        const inPos = Math.min(
+          Math.max(0, inSamples - winSize),
+          Math.round(frameIdx * outHop * ratio)
+        );
         for (let j = 0; j < winSize; j++) {
           const oi = outPos + j;
           const ii = inPos + j;
-          if (oi >= targetSamples || ii >= inSamples) break;
+          if (oi >= targetSamples) break;
+          if (ii >= inSamples) break;
           const w = win[j];
           out[oi] += src[ii] * w;
           norm[oi] += w;
@@ -2001,17 +2010,60 @@
         frameIdx++;
       }
 
+      for (let i = 0; i < targetSamples; i++) {
+        out[i] = norm[i] > 1e-4 ? out[i] / norm[i] : 0;
+      }
+      return out;
+    }
+
+    // Pitch-preserving multi-pass OLA time-stretch of PCM16 mono bytes to EXACT targetDurationSec
+    function timeStretchPcm16(pcmBytes, sampleRate, targetDurationSec) {
+      const targetSamples = Math.max(1, Math.round(targetDurationSec * sampleRate));
+      const trimmed = trimSilencePcm16(pcmBytes, sampleRate);
+      const inSamples = Math.floor(trimmed.length / 2);
+      if (inSamples === 0) return new Uint8Array(targetSamples * 2);
+
+      const ratio = inSamples / targetSamples;
+      // Already within 1% -> just pad/trim to exact sample count
+      if (Math.abs(ratio - 1.0) <= 0.01) {
+        const exact = new Uint8Array(targetSamples * 2);
+        exact.set(trimmed.subarray(0, Math.min(trimmed.length, exact.length)), 0);
+        return exact;
+      }
+
+      const inView = new DataView(trimmed.buffer, trimmed.byteOffset, trimmed.byteLength);
+      let current = new Float32Array(inSamples);
+      for (let i = 0; i < inSamples; i++) {
+        current[i] = inView.getInt16(i * 2, true) / 32768;
+      }
+
+      // Multi-pass stretching for extreme ratios so pitch remains natural AND no words are ever truncated
+      const maxPerPass = 1.85;
+      const minPerPass = 0.55;
+      let passes = 1;
+      let stepRatio = ratio;
+      while ((stepRatio > maxPerPass || stepRatio < minPerPass) && passes < 4) {
+        passes++;
+        stepRatio = Math.pow(ratio, 1 / passes);
+      }
+
+      for (let p = 0; p < passes; p++) {
+        const nextLen = (p === passes - 1)
+          ? targetSamples
+          : Math.max(1, Math.round(current.length / stepRatio));
+        current = olaStretchFloat32(current, nextLen);
+      }
+
       const result = new Uint8Array(targetSamples * 2);
       const outView = new DataView(result.buffer);
       for (let i = 0; i < targetSamples; i++) {
-        const v = norm[i] > 1e-4 ? out[i] / norm[i] : 0;
-        const s = Math.max(-1, Math.min(1, v));
+        const s = Math.max(-1, Math.min(1, current[i] || 0));
         outView.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
       }
       return result;
     }
 
-    // Synthesize each dialogue segment via Gemini TTS, time-fit to [start, end], and assemble exact-length WAV
+    // Synthesize each dialogue segment via Gemini TTS, time-fit to EXACT [start, end], and assemble exact-length WAV
     async function buildTimelineWavFromSegments(apiKey, segments, totalDurationSec, voiceName, targetCode, signal, statusPrefix = 'Audio sync', genderVoiceMap = null) {
       let sampleRate = 24000;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
@@ -2029,19 +2081,20 @@
         const genderLabel = genderVoiceMap && (seg.gender === 'male' || seg.gender === 'female')
           ? ` [${seg.gender} → ${segVoice}]`
           : '';
-        setStatus(`${statusPrefix}: Generating & syncing dialogue ${i + 1}/${segments.length} (${formatMMSS(seg.start)}–${formatMMSS(seg.end)})${genderLabel}...`);
+        setStatus(`${statusPrefix}: Generating & syncing dialogue ${i + 1}/${segments.length} (${seg.start.toFixed(2)}s–${seg.end.toFixed(2)}s, ${segDur.toFixed(2)}s)${genderLabel}...`);
         const res = await requestSingleTtsChunk(apiKey, seg.translation, segVoice, targetCode);
         sampleRate = res.sampleRate || sampleRate;
         usedModel = res.usedModel;
         const fittedPcm = timeStretchPcm16(res.pcm, sampleRate, segDur);
-        fittedItems.push({ start: seg.start, pcm: fittedPcm });
+        fittedItems.push({ start: seg.start, end: seg.end, pcm: fittedPcm });
       }
 
       const totalSamples = Math.max(1, Math.round(totalDurationSec * sampleRate));
       const master = new Uint8Array(totalSamples * 2);
       for (const item of fittedItems) {
         const startByte = Math.max(0, Math.round(item.start * sampleRate) * 2);
-        const copyLen = Math.min(item.pcm.length, master.length - startByte);
+        const endByte = Math.min(master.length, Math.round(item.end * sampleRate) * 2);
+        const copyLen = Math.min(item.pcm.length, Math.max(0, endByte - startByte));
         if (copyLen > 0) {
           master.set(item.pcm.subarray(0, copyLen), startByte);
         }
@@ -2052,7 +2105,7 @@
 
     // Synthesize FULL translated text (per-dialogue timeline synced when source audio timestamps exist)
     async function speakWithGeminiTTS(apiKey, text, voiceName, targetCode) {
-      const ttsMode = el('ttsSyncMode')?.value || 'save';
+      const ttsMode = el('ttsSyncMode')?.value || 'dialogue';
       const hasTimeline = ttsMode === 'dialogue' && sourceAudioSegments.length > 0 && sourceAudioDurationSec > 0;
       const shouldFitTotal = ttsMode === 'save' && sourceAudioDurationSec > 0;
       const isCustom = /^voice(key)?_/i.test(String(voiceName || '').trim());
@@ -2432,7 +2485,7 @@
 
       const tgtLang = el('videoTargetLang').value;
       const targetCode = langCodeMap[tgtLang] || 'en-US';
-      const matchMode = el('videoDurationMode').value || 'stretch';
+      const matchMode = el('videoDurationMode').value || 'dialogue';
       const btn = el('dubVideoBtn');
       const cancelBtn = el('cancelDubBtn');
       videoDubCancelled = false;

@@ -308,8 +308,8 @@ def mux_dubbed_video(
     filter_parts: list[str] = []
     if match_mode == "stretch":
         raw_ratio = dub_dur / source_dur
-        if abs(raw_ratio - 1.0) > 0.015:
-            speed_factor = max(0.5, min(2.0, raw_ratio))
+        if abs(raw_ratio - 1.0) > 0.01:
+            speed_factor = max(0.25, min(4.0, raw_ratio))
             filter_parts.append(build_atempo_chain(speed_factor))
         # Always pad with trailing silence so audio never ends before video
         filter_parts.append("apad")
