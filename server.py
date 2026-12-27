@@ -384,7 +384,32 @@ def download_direct_video(url: str, dest_path: Path) -> str:
     return sanitize_filename(filename, "video.mp4")
 
 
+SECRET_COOKIES_PATHS = (Path("/etc/secrets/yt_cookies.txt"), BASE_DIR / "yt_cookies.txt")
+
+
+def has_ytdlp_cookies() -> bool:
+    if YTDLP_COOKIES_B64 or YTDLP_COOKIES:
+        return True
+    return any(p.exists() and p.is_file() and p.stat().st_size > 0 for p in SECRET_COOKIES_PATHS)
+
+
 def prepare_ytdlp_cookies_file() -> Path | None:
+    # 1. Prefer Render Secret File (/etc/secrets/yt_cookies.txt) — avoids env var size limits
+    for secret_path in SECRET_COOKIES_PATHS:
+        if secret_path.exists() and secret_path.is_file() and secret_path.stat().st_size > 0:
+            try:
+                PYDEPS_DIR.mkdir(parents=True, exist_ok=True)
+                writable_copy = PYDEPS_DIR / "yt_cookies.txt"
+                writable_copy.write_bytes(secret_path.read_bytes())
+                try:
+                    os.chmod(writable_copy, 0o600)
+                except OSError:
+                    pass
+                return writable_copy
+            except Exception:
+                return secret_path
+
+    # 2. Fallback to YTDLP_COOKIES_B64 or YTDLP_COOKIES env var
     if not YTDLP_COOKIES_B64 and not YTDLP_COOKIES:
         return None
     try:
@@ -639,7 +664,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
                         "ffmpeg": get_ffmpeg_bin() is not None,
                         "ytdlp": yt_ready,
                         "ytdlpError": "" if yt_ready else _last_ytdlp_error,
-                        "cookiesConfigured": bool(YTDLP_COOKIES_B64 or YTDLP_COOKIES),
+                        "cookiesConfigured": has_ytdlp_cookies(),
                         "proxyConfigured": bool(YTDLP_PROXY),
                         "python": sys.executable,
                     },
