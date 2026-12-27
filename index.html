@@ -2126,18 +2126,17 @@
       dlBtn.href = clonedObjectUrl;
       dlBtn.classList.remove('hidden');
 
-      const isCustom = /^voice(key)?_/i.test(String(voiceName || '').trim());
       el('voiceMatchMode').textContent = isCustom
         ? 'Custom Replicated Voice'
         : (hasTimeline
-          ? `Synced ${sourceAudioSegments.length} dialogues (${voiceName})`
+          ? `Synced ${sourceAudioSegments.length} dialogues (${enforcedVoice})`
           : shouldFitTotal
-            ? `Quota-Saver (${voiceName})`
-            : `Gemini TTS (${voiceName})`);
+            ? `Quota-Saver (${enforcedVoice})`
+            : `Gemini TTS (${enforcedVoice})`);
       el('stopBtn').classList.remove('hidden');
       player.onended = () => {
         el('stopBtn').classList.add('hidden');
-        setStatus(`Finished playing full "${voiceName}" audio.`);
+        setStatus(`Finished playing full "${enforcedVoice}" audio.`);
       };
       await player.play();
       const syncInfo = hasTimeline
@@ -2145,7 +2144,7 @@
         : shouldFitTotal
           ? ` • 1-request quota-saver, matched to ${formatMMSS(sourceAudioDurationSec)}`
           : '';
-      setStatus(`Playing translated audio in "${voiceName}" voice (${usedModel})${syncInfo}!`);
+      setStatus(`Playing translated audio in "${enforcedVoice}" voice (${usedModel})${syncInfo}!`);
     }
 
     // Play Matched Voice using Gemini API key (falls back to Browser TTS if Gemini TTS fails)
