@@ -1901,9 +1901,16 @@
           s = Math.min(chunkDurSec, Math.max(0, s));
           e = Math.min(chunkDurSec, Math.max(s + 0.15, e));
         }
+        const rawG = String(seg?.gender || '').trim().toLowerCase();
+        const gender = rawG.startsWith('f') || rawG === 'woman'
+          ? 'female'
+          : rawG.startsWith('m') || rawG === 'man'
+            ? 'male'
+            : 'neutral';
         out.push({
           start: chunkStartSec + s,
           end: chunkStartSec + e,
+          gender,
           transcript: String(seg?.transcript || '').trim(),
           translation
         });
@@ -1980,7 +1987,7 @@
     }
 
     // Synthesize each dialogue segment via Gemini TTS, time-fit to [start, end], and assemble exact-length WAV
-    async function buildTimelineWavFromSegments(apiKey, segments, totalDurationSec, voiceName, targetCode, signal, statusPrefix = 'Audio sync') {
+    async function buildTimelineWavFromSegments(apiKey, segments, totalDurationSec, voiceName, targetCode, signal, statusPrefix = 'Audio sync', genderVoiceMap = null) {
       let sampleRate = 24000;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
       const fittedItems = [];
@@ -1989,8 +1996,16 @@
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const seg = segments[i];
         const segDur = Math.max(0.15, seg.end - seg.start);
-        setStatus(`${statusPrefix}: Generating & syncing dialogue ${i + 1}/${segments.length} (${formatMMSS(seg.start)}–${formatMMSS(seg.end)})...`);
-        const res = await requestSingleTtsChunk(apiKey, seg.translation, voiceName, targetCode);
+        const segVoice = (genderVoiceMap && seg.gender === 'female')
+          ? genderVoiceMap.female
+          : (genderVoiceMap && seg.gender === 'male')
+            ? genderVoiceMap.male
+            : voiceName;
+        const genderLabel = genderVoiceMap && (seg.gender === 'male' || seg.gender === 'female')
+          ? ` [${seg.gender} → ${segVoice}]`
+          : '';
+        setStatus(`${statusPrefix}: Generating & syncing dialogue ${i + 1}/${segments.length} (${formatMMSS(seg.start)}–${formatMMSS(seg.end)})${genderLabel}...`);
+        const res = await requestSingleTtsChunk(apiKey, seg.translation, segVoice, targetCode);
         sampleRate = res.sampleRate || sampleRate;
         usedModel = res.usedModel;
         const fittedPcm = timeStretchPcm16(res.pcm, sampleRate, segDur);
@@ -2433,13 +2448,14 @@
           const instruction = [
             `You are dubbing ${label} (duration ${chunkDur.toFixed(1)}s) of a video into ${tgtLang}.`,
             'Identify the spoken source language, transcribe EVERY SINGLE WORD verbatim without skipping or summarizing, and split the speech into natural dialogue segments with exact start and end timestamps (in seconds relative to the start of THIS audio chunk, from 0.0 to ' + chunkDur.toFixed(1) + ').',
+            `For EVERY segment, carefully listen to that specific speaker's voice and set "gender" to "male" or "female" (never guess).`,
             `Translate each dialogue segment concisely and naturally into ${tgtLang} so its spoken duration matches the original dialogue duration (end - start).`,
             'Respond strictly as JSON:',
             '{',
             '  "sourceLanguage": "detected language name",',
             '  "transcript": "complete verbatim transcript",',
             '  "translation": "complete natural translation in ' + tgtLang + '",',
-            '  "segments": [ { "start": 0.0, "end": 3.5, "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
+            '  "segments": [ { "start": 0.0, "end": 3.5, "gender": "male | female", "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
             isFirst
               ? '  "voiceProfile": { "gender": "male | female | neutral", "pitch": "low | medium | high", "matchedGeminiVoice": "exact voice name from list below" }'
               : '  "voiceProfile": {}',
@@ -2474,10 +2490,11 @@
                       properties: {
                         start: { type: 'NUMBER' },
                         end: { type: 'NUMBER' },
+                        gender: { type: 'STRING', enum: ['male', 'female', 'neutral'] },
                         transcript: { type: 'STRING' },
                         translation: { type: 'STRING' }
                       },
-                      required: ['start', 'end', 'translation']
+                      required: ['start', 'end', 'gender', 'translation']
                     }
                   },
                   voiceProfile: {
@@ -2550,10 +2567,22 @@
         const fullTranslation = allTranslations.join('\n\n').trim();
         if (!fullTranslation) throw new Error('No translated speech was produced from the video.');
 
-        // Step 3: Default to 1-request Quota-Saver TTS (exact dialogue sync only when selected)
+        // Step 3: Strictly map male -> male voice and female -> female voice (per-line in dialogue mode)
         btn.textContent = 'Generating voice...';
         let wavBlob;
         let usedTimelineSync = false;
+        const customVoiceId = (localStorage.getItem('lv_custom_voice_id') || '').trim();
+        const defaultMaleVoice = activeGender === 'male' && !customVoiceId && GEMINI_VOICES.find(v => v.name === activeVoice && v.gender === 'male')
+          ? activeVoice
+          : 'Orus';
+        const defaultFemaleVoice = activeGender === 'female' && !customVoiceId && GEMINI_VOICES.find(v => v.name === activeVoice && v.gender === 'female')
+          ? activeVoice
+          : 'Sulafat';
+        const hasBothGenders = allSegments.some(s => s.gender === 'male') && allSegments.some(s => s.gender === 'female');
+        const perSegmentVoiceMap = (!customVoiceId && videoVoiceGender === 'neutral')
+          ? { male: defaultMaleVoice, female: defaultFemaleVoice }
+          : null;
+
         if (matchMode === 'dialogue' && allSegments.length > 0 && videoJob.duration > 0) {
           const synced = await buildTimelineWavFromSegments(
             apiKey,
@@ -2562,11 +2591,15 @@
             activeVoice,
             targetCode,
             signal,
-            'Step 3/4'
+            'Step 3/4',
+            perSegmentVoiceMap
           );
           wavBlob = synced.wavBlob;
           usedTimelineSync = true;
         } else {
+          if (hasBothGenders && videoVoiceGender === 'neutral') {
+            setStatus('Note: Both male & female speakers detected — using main speaker voice in 1-req mode. Switch to "Exact dialogue sync" for separate male/female voices.');
+          }
           const fallback = await synthesizeDubbedWavBlob(apiKey, fullTranslation, activeVoice, targetCode, signal);
           wavBlob = fallback.wavBlob;
         }
