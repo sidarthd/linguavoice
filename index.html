@@ -461,6 +461,41 @@
       { name: 'Sulafat', gender: 'female', pitch: 'middle', style: 'warm, approachable' }
     ];
 
+    const SAFE_MALE_VOICES = ['Charon', 'Orus', 'Fenrir', 'Algieba', 'Algenib', 'Alnilam', 'Iapetus', 'Umbriel', 'Schedar', 'Achird', 'Zubenelgenubi', 'Sadachbia'];
+    const SAFE_FEMALE_VOICES = ['Zephyr', 'Sulafat', 'Gacrux', 'Aoede', 'Callirrhoe', 'Autonoe', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Vindemiatrix', 'Leda', 'Kore'];
+
+    function ensureGenderMatchedVoice(candidateName, targetGender, pitch = 'medium') {
+      const candidateObj = GEMINI_VOICES.find(
+        v => v.name.toLowerCase() === String(candidateName || '').trim().toLowerCase()
+      );
+      if (targetGender === 'male') {
+        if (candidateObj && candidateObj.gender === 'male' && SAFE_MALE_VOICES.includes(candidateObj.name)) {
+          return candidateObj;
+        }
+        return GEMINI_VOICES.find(v => v.name === (pitch === 'low' ? 'Charon' : 'Orus'));
+      }
+      if (targetGender === 'female') {
+        if (candidateObj && candidateObj.gender === 'female' && SAFE_FEMALE_VOICES.includes(candidateObj.name)) {
+          return candidateObj;
+        }
+        const fallbackName = pitch === 'high' ? 'Zephyr' : pitch === 'low' ? 'Gacrux' : 'Sulafat';
+        return GEMINI_VOICES.find(v => v.name === fallbackName);
+      }
+      return candidateObj || GEMINI_VOICES.find(v => v.name === 'Orus');
+    }
+
+    function getMajoritySegmentGender(segments) {
+      let maleDur = 0;
+      let femaleDur = 0;
+      for (const s of (segments || [])) {
+        const dur = Math.max(0.15, (Number(s.end) || 0) - (Number(s.start) || 0));
+        if (s.gender === 'male') maleDur += dur;
+        else if (s.gender === 'female') femaleDur += dur;
+      }
+      if (maleDur === 0 && femaleDur === 0) return 'neutral';
+      return femaleDur > maleDur ? 'female' : 'male';
+    }
+
     const langCodeMap = {
       'Assamese': 'as-IN',
       'Bengali': 'bn-IN',
@@ -779,6 +814,9 @@
 
     function attachSourceAudio(blob, label, extraNote = '') {
       resetTtsCache();
+      detectedVoiceProfile = { gender: 'neutral', timbre: 'neutral', pitch: 'medium', energy: 'moderate', matchedGeminiVoice: 'Orus' };
+      sourceAudioDurationSec = 0;
+      sourceAudioSegments = [];
       if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
       activeObjectUrl = URL.createObjectURL(blob);
       const player = el('sourceAudioPlayer');
@@ -1440,6 +1478,7 @@
               `You are translating ${label} (duration ${chunkDur.toFixed(1)}s) of a speech recording from ${srcLang !== 'Auto-detect' ? srcLang : 'the spoken language'} into ${tgtLang}.`,
               'IMPORTANT: Transcribe EVERY SINGLE WORD spoken in this audio chunk verbatim. Do NOT summarize, omit, or shorten any sentence.',
               `Split the speech into natural dialogue segments with exact start and end timestamps (in seconds relative to the start of THIS audio chunk, from 0.0 to ${chunkDur.toFixed(1)}).`,
+              'For EVERY segment, carefully listen to that specific speaker voice and set "gender" to "male" or "female" (never guess).',
               `Translate each dialogue segment concisely and naturally into ${tgtLang} so its spoken duration matches the original dialogue duration (end - start).`,
               isFirst
                 ? 'Also analyze the speaker voice profile from this audio.'
@@ -1448,7 +1487,7 @@
               '{',
               '  "transcript": "complete verbatim transcript of this chunk",',
               '  "translation": "complete natural translation of this chunk",',
-              '  "segments": [ { "start": 0.0, "end": 3.5, "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
+              '  "segments": [ { "start": 0.0, "end": 3.5, "gender": "male | female", "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
               isFirst
                 ? '  "voiceProfile": { "pitch": "low | medium | high", "pace": "slow | normal | fast", "tone": "single word only (neutral, friendly, warm, calm, confident, energetic, enthusiastic, professional, serious, cheerful, casual, or gentle)", "energy": "calm | moderate | expressive", "gender": "male | female | neutral", "timbre": "warm | bright | deep | soft | crisp | neutral", "matchedGeminiVoice": "exact voice name from list below", "suggestedPitch": 1.0, "suggestedRate": 1.0 }'
                 : '  "voiceProfile": {}',
@@ -1484,10 +1523,11 @@
                         properties: {
                           start: { type: 'NUMBER' },
                           end: { type: 'NUMBER' },
+                          gender: { type: 'STRING', enum: ['male', 'female', 'neutral'] },
                           transcript: { type: 'STRING' },
                           translation: { type: 'STRING' }
                         },
-                        required: ['start', 'end', 'translation']
+                        required: ['start', 'end', 'gender', 'translation']
                       }
                     },
                     voiceProfile: {
@@ -1560,22 +1600,7 @@
               }
 
               // Strictly pick an unmistakably same-gender voice
-              const safeMaleNames = ['Charon', 'Orus', 'Fenrir', 'Algieba', 'Algenib', 'Alnilam', 'Iapetus', 'Umbriel', 'Schedar', 'Achird', 'Zubenelgenubi', 'Sadachbia'];
-              const safeFemaleNames = ['Zephyr', 'Sulafat', 'Gacrux', 'Aoede', 'Callirrhoe', 'Autonoe', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Vindemiatrix', 'Leda', 'Kore'];
-              let pickedObj = candidateObj;
-              if (detectedGender === 'male') {
-                if (!pickedObj || pickedObj.gender !== 'male' || !safeMaleNames.includes(pickedObj.name)) {
-                  const fallbackName = pitch === 'low' ? 'Charon' : 'Orus';
-                  pickedObj = GEMINI_VOICES.find(v => v.name === fallbackName);
-                }
-              } else if (detectedGender === 'female') {
-                if (!pickedObj || pickedObj.gender !== 'female' || !safeFemaleNames.includes(pickedObj.name)) {
-                  const fallbackName = pitch === 'high' ? 'Zephyr' : pitch === 'low' ? 'Gacrux' : 'Sulafat';
-                  pickedObj = GEMINI_VOICES.find(v => v.name === fallbackName);
-                }
-              } else if (!pickedObj) {
-                pickedObj = GEMINI_VOICES.find(v => v.name === 'Orus');
-              }
+              const pickedObj = ensureGenderMatchedVoice(candidateObj?.name || vp.matchedGeminiVoice, detectedGender, pitch);
               console.log('[LinguaVoice gender]', { llmGender, rawGender, acoustic, detectedGender, pickedVoice: pickedObj.name });
 
               const pickedVoice = pickedObj.name;
@@ -1741,10 +1766,10 @@
 
         if (genderHint === 'male') {
           if (maleHints.test(vName)) score += 40;
-          if (femaleHints.test(vName)) score -= 100;
+          if (femaleHints.test(vName)) score -= 500;
         } else if (genderHint === 'female') {
           if (femaleHints.test(vName)) score += 40;
-          if (maleHints.test(vName)) score -= 100;
+          if (maleHints.test(vName)) score -= 500;
         }
 
         if (/enhanced|premium|natural|neural|siri/i.test(vName)) score += 10;
@@ -2030,7 +2055,15 @@
       const ttsMode = el('ttsSyncMode')?.value || 'save';
       const hasTimeline = ttsMode === 'dialogue' && sourceAudioSegments.length > 0 && sourceAudioDurationSec > 0;
       const shouldFitTotal = ttsMode === 'save' && sourceAudioDurationSec > 0;
-      const cacheKey = `${voiceName}|${targetCode}|${ttsMode}|${sourceAudioDurationSec}|${text}`;
+      const isCustom = /^voice(key)?_/i.test(String(voiceName || '').trim());
+      const enforcedVoice = isCustom
+        ? voiceName
+        : ensureGenderMatchedVoice(voiceName, detectedVoiceProfile.gender, detectedVoiceProfile.pitch).name;
+      const defaultMaleVoice = !isCustom ? ensureGenderMatchedVoice(enforcedVoice, 'male', detectedVoiceProfile.pitch).name : enforcedVoice;
+      const defaultFemaleVoice = !isCustom ? ensureGenderMatchedVoice(enforcedVoice, 'female', detectedVoiceProfile.pitch).name : enforcedVoice;
+      const perSegmentVoiceMap = !isCustom ? { male: defaultMaleVoice, female: defaultFemaleVoice } : null;
+
+      const cacheKey = `${enforcedVoice}|${targetCode}|${ttsMode}|${sourceAudioDurationSec}|${text}`;
       let audioBlob = cachedTtsKey === cacheKey ? cachedTtsBlob : null;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
 
@@ -2040,10 +2073,11 @@
             apiKey,
             sourceAudioSegments,
             sourceAudioDurationSec,
-            voiceName,
+            enforcedVoice,
             targetCode,
             null,
-            'Syncing audio'
+            'Syncing audio',
+            perSegmentVoiceMap
           );
           audioBlob = synced.wavBlob;
           usedModel = synced.usedModel;
@@ -2054,8 +2088,8 @@
 
           for (let i = 0; i < textChunks.length; i++) {
             const label = textChunks.length > 1 ? `chunk ${i + 1}/${textChunks.length}` : '1 request';
-            setStatus(`Generating matched "${voiceName}" voice (${label})...`);
-            const res = await requestSingleTtsChunk(apiKey, textChunks[i], voiceName, targetCode);
+            setStatus(`Generating matched "${enforcedVoice}" voice (${label})...`);
+            const res = await requestSingleTtsChunk(apiKey, textChunks[i], enforcedVoice, targetCode);
             pcmChunks.push(res.pcm);
             sampleRate = res.sampleRate || sampleRate;
             usedModel = res.usedModel;
@@ -2544,18 +2578,7 @@
               else if (activeGender === 'male' && acoustic.medianF0 > 195) activeGender = 'female';
             }
 
-            const safeMale = ['Charon', 'Orus', 'Fenrir', 'Algieba', 'Algenib', 'Alnilam', 'Iapetus', 'Umbriel', 'Schedar', 'Achird'];
-            const safeFemale = ['Zephyr', 'Sulafat', 'Gacrux', 'Aoede', 'Callirrhoe', 'Autonoe', 'Despina', 'Erinome', 'Laomedeia', 'Achernar'];
-            let picked = candidateObj;
-            if (activeGender === 'male') {
-              if (!picked || picked.gender !== 'male' || !safeMale.includes(picked.name)) {
-                picked = GEMINI_VOICES.find(v => v.name === (pitch === 'low' ? 'Charon' : 'Orus'));
-              }
-            } else {
-              if (!picked || picked.gender !== 'female' || !safeFemale.includes(picked.name)) {
-                picked = GEMINI_VOICES.find(v => v.name === (pitch === 'high' ? 'Zephyr' : 'Sulafat'));
-              }
-            }
+            const picked = ensureGenderMatchedVoice(candidateObj?.name || vp.matchedGeminiVoice, activeGender, pitch);
             const customVoice = (localStorage.getItem('lv_custom_voice_id') || '').trim();
             activeVoice = customVoice || picked.name;
             el('videoVoiceStatus').textContent = customVoice
@@ -2572,12 +2595,18 @@
         let wavBlob;
         let usedTimelineSync = false;
         const customVoiceId = (localStorage.getItem('lv_custom_voice_id') || '').trim();
-        const defaultMaleVoice = activeGender === 'male' && !customVoiceId && GEMINI_VOICES.find(v => v.name === activeVoice && v.gender === 'male')
-          ? activeVoice
-          : 'Orus';
-        const defaultFemaleVoice = activeGender === 'female' && !customVoiceId && GEMINI_VOICES.find(v => v.name === activeVoice && v.gender === 'female')
-          ? activeVoice
-          : 'Sulafat';
+        if (!customVoiceId && videoVoiceGender === 'neutral') {
+          const majorityGender = getMajoritySegmentGender(allSegments);
+          if (majorityGender !== 'neutral' && majorityGender !== activeGender) {
+            activeGender = majorityGender;
+            activeVoice = ensureGenderMatchedVoice(activeVoice, activeGender).name;
+            el('videoVoiceStatus').textContent = `Auto-matched ${activeGender} (${activeVoice}, majority speaker)`;
+          } else {
+            activeVoice = ensureGenderMatchedVoice(activeVoice, activeGender).name;
+          }
+        }
+        const defaultMaleVoice = !customVoiceId ? ensureGenderMatchedVoice(activeVoice, 'male').name : activeVoice;
+        const defaultFemaleVoice = !customVoiceId ? ensureGenderMatchedVoice(activeVoice, 'female').name : activeVoice;
         const hasBothGenders = allSegments.some(s => s.gender === 'male') && allSegments.some(s => s.gender === 'female');
         const perSegmentVoiceMap = (!customVoiceId && videoVoiceGender === 'neutral')
           ? { male: defaultMaleVoice, female: defaultFemaleVoice }
@@ -2598,7 +2627,7 @@
           usedTimelineSync = true;
         } else {
           if (hasBothGenders && videoVoiceGender === 'neutral') {
-            setStatus('Note: Both male & female speakers detected — using main speaker voice in 1-req mode. Switch to "Exact dialogue sync" for separate male/female voices.');
+            el('videoVoiceStatus').textContent = `Auto-matched ${activeGender} (${activeVoice}) — mixed speakers detected; pick "Exact dialogue sync" for separate male/female voices`;
           }
           const fallback = await synthesizeDubbedWavBlob(apiKey, fullTranslation, activeVoice, targetCode, signal);
           wavBlob = fallback.wavBlob;
