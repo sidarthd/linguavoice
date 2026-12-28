@@ -993,7 +993,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
         )
 
         try:
-            with urllib.request.urlopen(upstream_req, timeout=120) as resp:
+            with urllib.request.urlopen(upstream_req, timeout=240) as resp:
                 resp_bytes = resp.read()
                 status = resp.status
                 ctype = resp.headers.get("Content-Type", "application/json; charset=utf-8")
@@ -1002,7 +1002,8 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
             status = err.code
             ctype = err.headers.get("Content-Type", "application/json; charset=utf-8")
         except Exception as err:
-            self._send_json(502, {"error": {"message": f"Upstream Gemini error: {err}"}})
+            is_timeout = isinstance(err, TimeoutError) or "timed out" in str(err).lower()
+            self._send_json(504 if is_timeout else 502, {"error": {"message": f"Upstream Gemini error: {err}"}})
             return
 
         try:

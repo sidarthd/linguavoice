@@ -1216,9 +1216,11 @@
             const msg = data.error?.message || `HTTP ${res.status}`;
             const isOverloaded =
               res.status === 503 ||
+              res.status === 502 ||
+              res.status === 504 ||
               res.status === 429 ||
               res.status === 500 ||
-              /high demand|overloaded|unavailable|quota|rate limit/i.test(msg);
+              /high demand|overloaded|unavailable|quota|rate limit|timed out|timeout/i.test(msg);
             const isModelMissing =
               res.status === 404 ||
               /not found|not supported|deprecated|retired|no longer available/i.test(msg);
@@ -1870,7 +1872,7 @@
 
           const isMissing = res.status === 404 || /not found|not supported|deprecated|retired|no longer available/i.test(msg);
           const isDailyQuota = /per day|daily/i.test(msg);
-          const isBusy = !isDailyQuota && (res.status === 503 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit|per minute/i.test(msg));
+          const isBusy = !isDailyQuota && (res.status === 503 || res.status === 502 || res.status === 504 || res.status === 429 || res.status === 500 || /high demand|overloaded|unavailable|rate limit|per minute|timed out|timeout/i.test(msg));
           lastErr = new Error(`${model}: ${msg}`);
           if (isMissing || isDailyQuota) break;
           if (!isBusy) throw lastErr;
@@ -2630,7 +2632,7 @@
         // Step 2: Chunk, auto-detect source language + speaker gender, and translate
         let chunks = [{ blob: sourceWavBlob, startSec: 0, endSec: videoJob.duration || 0, totalDuration: videoJob.duration || 0 }];
         try {
-          chunks = await splitAudioIntoWavChunks(sourceWavBlob, 45);
+          chunks = await splitAudioIntoWavChunks(sourceWavBlob, 30);
         } catch (splitErr) {
           console.warn('Video audio chunking fallback:', splitErr);
         }
