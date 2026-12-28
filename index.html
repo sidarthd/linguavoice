@@ -3200,7 +3200,7 @@
                     }
                   }
                 },
-                required: ['transcript', 'translation']
+                required: ['transcript', 'translation', 'speakers', 'segments']
               }
             }
           }, signal);
@@ -3272,7 +3272,53 @@
             }
           }
 
-          const chunkSegs = normalizeSegments(parsed.segments, chunk.startSec || 0, chunkDur);
+          let chunkSegs = normalizeSegments(parsed.segments, chunk.startSec || 0, chunkDur);
+          // Fallback: if Gemini returned translation/speakers without timestamped segments, derive speaker-labeled segments across this chunk
+          if (chunkSegs.length === 0 && parsed.translation && String(parsed.translation).trim()) {
+            const chunkSpeakers = Array.isArray(parsed.speakers) && parsed.speakers.length
+              ? parsed.speakers.map(sp => ({
+                  id: String(sp?.id || '').trim().replace(/\s+/g, ' ').slice(0, 32),
+                  gender: String(sp?.gender || '').trim().toLowerCase().startsWith('f')
+                    ? 'female'
+                    : String(sp?.gender || '').trim().toLowerCase().startsWith('m')
+                      ? 'male'
+                      : 'neutral'
+                })).filter(sp => sp.id)
+              : speakerRegistry.map(sp => ({ id: sp.id, gender: sp.gender || 'neutral' }));
+            const fallbackPool = chunkSpeakers.length ? chunkSpeakers : [{ id: 'Speaker 1', gender: 'neutral' }];
+            const rawText = String(parsed.translation).trim();
+            const rawLines = rawText
+              .split(/\n+|(?<=[.!?।])\s+/)
+              .map(line => line.trim())
+              .filter(Boolean);
+            const units = rawLines.length ? rawLines : [rawText];
+            const totalChars = Math.max(1, units.reduce((acc, u) => acc + u.length, 0));
+            let cursor = 0;
+            const synthetic = units.map((u, idx) => {
+              const m = u.match(/^(speaker\s+\d+)\s*:\s*(.+)$/i);
+              let spObj = fallbackPool[idx % fallbackPool.length];
+              let text = u;
+              if (m) {
+                const label = m[1].replace(/\s+/g, ' ');
+                const found = fallbackPool.find(sp => sp.id.toLowerCase() === label.toLowerCase());
+                spObj = found || { id: label, gender: spObj.gender || 'neutral' };
+                text = m[2].trim() || u;
+              }
+              const durShare = Math.max(0.2, (chunkDur > 0 ? chunkDur : units.length * 2.0) * (u.length / totalChars));
+              const start = cursor;
+              const end = cursor + durShare;
+              cursor = end;
+              return {
+                start,
+                end,
+                speaker: spObj.id,
+                gender: spObj.gender || 'neutral',
+                transcript: '',
+                translation: text
+              };
+            });
+            chunkSegs = normalizeSegments(synthetic, chunk.startSec || 0, chunkDur);
+          }
           // Apply gender-conflict speaker remaps and measure acoustic pitch + voiceprint per segment
           for (const seg of chunkSegs) {
             const mapped = seg.speaker ? chunkSpeakerRemap[seg.speaker.toLowerCase()] : null;
