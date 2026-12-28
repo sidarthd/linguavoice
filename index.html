@@ -1344,6 +1344,71 @@
       throw new Error('Could not parse JSON from model response.');
     }
 
+    // Synchronous acoustic pitch (median F0 Hz via autocorrelation with sub-harmonic octave check)
+    function measurePitchFromSamples(samples, sampleRate, startSec = 0, endSec = 0) {
+      if (!samples || !samples.length || !sampleRate) return { gender: 'neutral', medianF0: null, frames: 0 };
+      const startSample = Math.max(0, Math.floor(startSec * sampleRate));
+      const endSample = endSec > startSec
+        ? Math.min(samples.length, Math.ceil(endSec * sampleRate))
+        : Math.min(samples.length, startSample + sampleRate * 15);
+      const frameSize = 1024;
+      const hopSize = 512;
+      const minLag = Math.floor(sampleRate / 300); // 300 Hz max
+      const maxLag = Math.floor(sampleRate / 65);  // 65 Hz min
+      const pitches = [];
+
+      const calcCorr = (start, lag) => {
+        if (lag > maxLag || start + frameSize + lag >= samples.length) return 0;
+        let num = 0;
+        let den1 = 0;
+        let den2 = 0;
+        for (let i = 0; i < frameSize - lag; i++) {
+          const a = samples[start + i];
+          const b = samples[start + i + lag];
+          num += a * b;
+          den1 += a * a;
+          den2 += b * b;
+        }
+        return den1 > 0 && den2 > 0 ? num / Math.sqrt(den1 * den2) : 0;
+      };
+
+      for (let start = startSample; start + frameSize < endSample; start += hopSize) {
+        let energy = 0;
+        for (let i = 0; i < frameSize; i++) {
+          const v = samples[start + i];
+          energy += v * v;
+        }
+        const rms = Math.sqrt(energy / frameSize);
+        if (rms < 0.015) continue; // skip silence / background noise
+
+        let bestLag = -1;
+        let bestCorr = 0;
+        for (let lag = minLag; lag <= maxLag; lag++) {
+          const corr = calcCorr(start, lag);
+          if (corr > bestCorr) {
+            bestCorr = corr;
+            bestLag = lag;
+          }
+        }
+        if (bestCorr > 0.58 && bestLag > 0) {
+          // Sub-harmonic check: prevent male voices from jumping an octave up (2x/3x harmonic)
+          let trueLag = bestLag;
+          if (bestLag * 2 <= maxLag && calcCorr(start, bestLag * 2) >= bestCorr * 0.8) {
+            trueLag = bestLag * 2;
+          } else if (bestLag * 3 <= maxLag && calcCorr(start, bestLag * 3) >= bestCorr * 0.85) {
+            trueLag = bestLag * 3;
+          }
+          pitches.push(sampleRate / trueLag);
+        }
+      }
+
+      if (pitches.length < 6) return { gender: 'neutral', medianF0: null, frames: pitches.length };
+      pitches.sort((a, b) => a - b);
+      const medianF0 = pitches[Math.floor(pitches.length / 2)];
+      const gender = medianF0 < 160 ? 'male' : medianF0 > 175 ? 'female' : 'neutral';
+      return { gender, medianF0: Math.round(medianF0), frames: pitches.length };
+    }
+
     // Objective acoustic pitch (median F0 Hz via autocorrelation with octave-error / sub-harmonic check)
     async function estimateVoiceGenderFromAudio(blob) {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1351,68 +1416,134 @@
         const buf = await blob.arrayBuffer();
         const decoded = await ctx.decodeAudioData(buf.slice(0));
         const { samples, sampleRate } = audioBufferToMono16k(decoded);
-        const maxSamples = Math.min(samples.length, sampleRate * 15); // analyze first 15s
-        const frameSize = 1024;
-        const hopSize = 512;
-        const minLag = Math.floor(sampleRate / 300); // 300 Hz max
-        const maxLag = Math.floor(sampleRate / 65);  // 65 Hz min
-        const pitches = [];
-
-        const calcCorr = (start, lag) => {
-          if (lag > maxLag || start + frameSize + lag >= samples.length) return 0;
-          let num = 0;
-          let den1 = 0;
-          let den2 = 0;
-          for (let i = 0; i < frameSize - lag; i++) {
-            const a = samples[start + i];
-            const b = samples[start + i + lag];
-            num += a * b;
-            den1 += a * a;
-            den2 += b * b;
-          }
-          return den1 > 0 && den2 > 0 ? num / Math.sqrt(den1 * den2) : 0;
-        };
-
-        for (let start = 0; start + frameSize < maxSamples; start += hopSize) {
-          let energy = 0;
-          for (let i = 0; i < frameSize; i++) {
-            const v = samples[start + i];
-            energy += v * v;
-          }
-          const rms = Math.sqrt(energy / frameSize);
-          if (rms < 0.015) continue; // skip silence / background noise
-
-          let bestLag = -1;
-          let bestCorr = 0;
-          for (let lag = minLag; lag <= maxLag; lag++) {
-            const corr = calcCorr(start, lag);
-            if (corr > bestCorr) {
-              bestCorr = corr;
-              bestLag = lag;
-            }
-          }
-          if (bestCorr > 0.58 && bestLag > 0) {
-            // Sub-harmonic check: prevent male voices from jumping an octave up (2x/3x harmonic)
-            let trueLag = bestLag;
-            if (bestLag * 2 <= maxLag && calcCorr(start, bestLag * 2) >= bestCorr * 0.8) {
-              trueLag = bestLag * 2;
-            } else if (bestLag * 3 <= maxLag && calcCorr(start, bestLag * 3) >= bestCorr * 0.85) {
-              trueLag = bestLag * 3;
-            }
-            pitches.push(sampleRate / trueLag);
-          }
-        }
-
-        if (pitches.length < 12) return { gender: 'neutral', medianF0: null, frames: pitches.length };
-        pitches.sort((a, b) => a - b);
-        const medianF0 = pitches[Math.floor(pitches.length / 2)];
-        const gender = medianF0 < 160 ? 'male' : medianF0 > 175 ? 'female' : 'neutral';
-        return { gender, medianF0: Math.round(medianF0), frames: pitches.length };
+        const res = measurePitchFromSamples(samples, sampleRate, 0, Math.min(decoded.duration, 15));
+        if (res.frames < 12) return { gender: 'neutral', medianF0: null, frames: res.frames };
+        return res;
       } catch {
         return { gender: 'neutral', medianF0: null, frames: 0 };
       } finally {
         await ctx.close().catch(() => {});
       }
+    }
+
+    // Acoustic F0 safeguard: if Gemini merges two distinct speakers with very different pitches
+    // under the same speaker ID, split the outlier cluster into a new unique speaker ID.
+    function splitMislabeledSpeakersByF0(segments, speakerRegistry) {
+      if (!Array.isArray(segments) || !segments.length) return { splitCount: 0 };
+      const existingIds = new Set([
+        ...segments.map(s => s.speaker).filter(Boolean),
+        ...(speakerRegistry || []).map(sp => sp.id).filter(Boolean)
+      ]);
+
+      let nextNum = 1;
+      for (const id of existingIds) {
+        const m = String(id).match(/^Speaker\s+(\d+)$/i);
+        if (m) nextNum = Math.max(nextNum, parseInt(m[1], 10) + 1);
+      }
+      const allocSpeakerId = () => {
+        while (existingIds.has(`Speaker ${nextNum}`)) nextNum++;
+        const id = `Speaker ${nextNum++}`;
+        existingIds.add(id);
+        return id;
+      };
+
+      const bySpeaker = {};
+      for (const seg of segments) {
+        if (!seg.speaker) continue;
+        if (!bySpeaker[seg.speaker]) bySpeaker[seg.speaker] = [];
+        bySpeaker[seg.speaker].push(seg);
+      }
+
+      const calcMedian = vals => {
+        const sorted = [...vals].sort((a, b) => a - b);
+        return sorted[Math.floor(sorted.length / 2)];
+      };
+      const calcMean = vals => vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
+      const calcStd = (vals, mean) => Math.sqrt(vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / Math.max(1, vals.length));
+
+      let splitCount = 0;
+
+      for (const spId of Object.keys(bySpeaker)) {
+        const spSegs = bySpeaker[spId];
+        const voiced = spSegs.filter(s => typeof s.medianF0 === 'number' && s.medianF0 > 0 && (s.f0Frames || 0) >= 6);
+        if (voiced.length < 2) continue;
+
+        const minF0 = Math.min(...voiced.map(s => s.medianF0));
+        const maxF0 = Math.max(...voiced.map(s => s.medianF0));
+        if (maxF0 - minF0 < 45) continue;
+
+        // 1D 2-means clustering on segment median F0
+        let cLow = minF0;
+        let cHigh = maxF0;
+        let lowCluster = [];
+        let highCluster = [];
+        for (let iter = 0; iter < 12; iter++) {
+          lowCluster = [];
+          highCluster = [];
+          for (const s of voiced) {
+            if (Math.abs(s.medianF0 - cLow) <= Math.abs(s.medianF0 - cHigh)) lowCluster.push(s);
+            else highCluster.push(s);
+          }
+          if (!lowCluster.length || !highCluster.length) break;
+          const nextLow = calcMean(lowCluster.map(s => s.medianF0));
+          const nextHigh = calcMean(highCluster.map(s => s.medianF0));
+          if (Math.abs(nextLow - cLow) < 0.5 && Math.abs(nextHigh - cHigh) < 0.5) break;
+          cLow = nextLow;
+          cHigh = nextHigh;
+        }
+        if (!lowCluster.length || !highCluster.length) continue;
+
+        const lowF0s = lowCluster.map(s => s.medianF0);
+        const highF0s = highCluster.map(s => s.medianF0);
+        const medLow = calcMedian(lowF0s);
+        const medHigh = calcMedian(highF0s);
+        const gap = Math.abs(medHigh - medLow);
+        const stdLow = calcStd(lowF0s, calcMean(lowF0s));
+        const stdHigh = calcStd(highF0s, calcMean(highF0s));
+
+        const crossGenderGap = medLow < 155 && medHigh > 175 && gap >= 45;
+        const sameGenderGap = gap >= 55;
+        const strongBoth = lowCluster.some(s => (s.f0Frames || 0) >= 8) && highCluster.some(s => (s.f0Frames || 0) >= 8);
+        const wellSeparated = gap > Math.max(stdLow, stdHigh, 8) * 1.6;
+
+        if (!(strongBoth && wellSeparated && (crossGenderGap || sameGenderGap))) continue;
+
+        const lowDur = lowCluster.reduce((acc, s) => acc + Math.max(0.15, (s.end || 0) - (s.start || 0)), 0);
+        const highDur = highCluster.reduce((acc, s) => acc + Math.max(0.15, (s.end || 0) - (s.start || 0)), 0);
+        const outlierCluster = highDur <= lowDur ? highCluster : lowCluster;
+        const keptCluster = highDur <= lowDur ? lowCluster : highCluster;
+        const outlierMedF0 = Math.round(calcMedian(outlierCluster.map(s => s.medianF0)));
+        const keptMedF0 = Math.round(calcMedian(keptCluster.map(s => s.medianF0)));
+        const newSpId = allocSpeakerId();
+
+        const outlierGender = outlierMedF0 < 155 ? 'male' : outlierMedF0 > 175 ? 'female' : (outlierCluster[0].gender || 'neutral');
+        const outlierPitch = outlierMedF0 < 130 ? 'low' : outlierMedF0 > 190 ? 'high' : 'medium';
+
+        for (const s of outlierCluster) {
+          s.speaker = newSpId;
+          if (outlierGender !== 'neutral' && (outlierMedF0 < 140 || outlierMedF0 > 185)) {
+            s.gender = outlierGender;
+          }
+        }
+
+        if (Array.isArray(speakerRegistry)) {
+          const origEntry = speakerRegistry.find(x => x.id.toLowerCase() === spId.toLowerCase());
+          if (origEntry) origEntry.medianF0 = keptMedF0;
+          speakerRegistry.push({
+            id: newSpId,
+            gender: outlierGender,
+            pitch: outlierPitch,
+            medianF0: outlierMedF0,
+            accent: '',
+            pace: '',
+            timbre: '',
+            style: `split from ${spId} (~${outlierMedF0} Hz)`
+          });
+        }
+        splitCount++;
+      }
+
+      return { splitCount };
     }
 
     // Translate & Match Voice (automatically chunks long audio so the ENTIRE file is translated)
@@ -2629,10 +2760,39 @@
         if (!audioRes.ok) throw new Error('Could not load extracted audio track from server.');
         const sourceWavBlob = await audioRes.blob();
 
-        // Step 2: Chunk, auto-detect source language + speaker gender, and translate
+        // Step 2: Chunk, decode mono 16k for acoustic F0 pitch tracking, auto-detect source language + speaker gender, and translate
         let chunks = [{ blob: sourceWavBlob, startSec: 0, endSec: videoJob.duration || 0, totalDuration: videoJob.duration || 0 }];
+        let monoSamples = null;
+        let monoSampleRate = 16000;
         try {
-          chunks = await splitAudioIntoWavChunks(sourceWavBlob, 30);
+          const decodedCtx = new (window.AudioContext || window.webkitAudioContext)();
+          try {
+            const rawBuf = await sourceWavBlob.arrayBuffer();
+            const decoded = await decodedCtx.decodeAudioData(rawBuf.slice(0));
+            const mono = audioBufferToMono16k(decoded);
+            monoSamples = mono.samples;
+            monoSampleRate = mono.sampleRate;
+            const duration = decoded.duration;
+            const chunkSec = 30;
+            if (duration <= chunkSec + 5) {
+              chunks = [{ blob: sourceWavBlob, startSec: 0, endSec: duration, totalDuration: duration }];
+            } else {
+              const chunkSamples = chunkSec * monoSampleRate;
+              chunks = [];
+              for (let start = 0; start < monoSamples.length; start += chunkSamples) {
+                const end = Math.min(monoSamples.length, start + chunkSamples);
+                const slice = monoSamples.subarray(start, end);
+                chunks.push({
+                  blob: encodeFloat32ToWavBlob(slice, monoSampleRate),
+                  startSec: start / monoSampleRate,
+                  endSec: end / monoSampleRate,
+                  totalDuration: duration
+                });
+              }
+            }
+          } finally {
+            await decodedCtx.close().catch(() => {});
+          }
         } catch (splitErr) {
           console.warn('Video audio chunking fallback:', splitErr);
         }
@@ -2655,13 +2815,21 @@
 
           const isFirst = i === 0;
           const knownSpeakersBlock = speakerRegistry.length
-            ? 'PREVIOUSLY IDENTIFIED SPEAKERS (reuse the EXACT same ID whenever the same person speaks again; only add a new ID like "Speaker ' + (speakerRegistry.length + 1) + '" for a genuinely new voice):\n' +
-              speakerRegistry.map(sp => `- ${sp.id}: ${sp.gender}, ${sp.pitch || 'medium'} pitch${sp.style ? ', ' + sp.style : ''}`).join('\n')
+            ? 'PREVIOUSLY IDENTIFIED SPEAKERS (compare timbre, pitch/F0, accent, pace, and mic quality closely — reuse an existing ID ONLY when it is truly the SAME person; if a voice sounds different even with the SAME gender, create a new ID like "Speaker ' + (speakerRegistry.length + 1) + '"):\n' +
+              speakerRegistry.map(sp => {
+                const traits = [sp.gender];
+                traits.push(`${sp.pitch || 'medium'} pitch${sp.medianF0 ? ` (~${sp.medianF0} Hz)` : ''}`);
+                if (sp.accent) traits.push(`${sp.accent} accent`);
+                if (sp.pace) traits.push(`${sp.pace} pace`);
+                if (sp.timbre) traits.push(`${sp.timbre} timbre`);
+                if (sp.style) traits.push(sp.style);
+                return `- ${sp.id}: ${traits.join(', ')}`;
+              }).join('\n')
             : '';
           const instruction = [
             `You are dubbing ${label} (duration ${chunkDur.toFixed(1)}s) of a video into ${tgtLang}.`,
             'Identify the spoken source language, transcribe EVERY SINGLE WORD verbatim without skipping or summarizing, and split the speech into natural dialogue segments with exact start and end timestamps (in seconds relative to the start of THIS audio chunk, from 0.0 to ' + chunkDur.toFixed(1) + ').',
-            'DIARIZATION / MULTI-SPEAKER RULE: Carefully distinguish every different person speaking in the audio. Label each distinct person consistently with a short ID ("Speaker 1", "Speaker 2", "Speaker 3", ...). Whenever the same person speaks again, ALWAYS reuse their exact same ID. For EVERY segment, set "speaker" to that person\'s ID and "gender" to "male" or "female" (never guess).',
+            'CRITICAL DIARIZATION / MULTI-SPEAKER RULE: Carefully distinguish EVERY different person speaking in the audio — including Zoom/meeting calls where 3, 4, 5, or more people take turns. DO NOT merge two different men or two different women into the same speaker ID just because they share the same gender. Compare vocal timbre, pitch register, accent/region, speaking pace, cadence, and microphone/room acoustics. Label each distinct person consistently ("Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4", ...). Assign a NEW speaker ID whenever a new voice enters, even if the gender matches an earlier speaker. Only reuse an existing ID when it is clearly the same person speaking again. For EVERY segment, set "speaker" to that person\'s ID and "gender" to "male" or "female" (never guess).',
             knownSpeakersBlock,
             `Translate each dialogue segment concisely and naturally into ${tgtLang} so its spoken duration matches the original dialogue duration (end - start).`,
             'Respond strictly as JSON:',
@@ -2669,7 +2837,7 @@
             '  "sourceLanguage": "detected language name",',
             '  "transcript": "complete verbatim transcript",',
             '  "translation": "complete natural translation in ' + tgtLang + '",',
-            '  "speakers": [ { "id": "Speaker 1", "gender": "male | female", "pitch": "low | medium | high", "style": "short vocal note" } ],',
+            '  "speakers": [ { "id": "Speaker 1", "gender": "male | female", "pitch": "low | medium | high", "accent": "short accent note", "pace": "slow | normal | fast", "timbre": "warm | bright | deep | soft | crisp | nasal | neutral", "style": "short vocal note / mic character" } ],',
             '  "segments": [ { "start": 0.0, "end": 3.5, "speaker": "Speaker 1", "gender": "male | female", "transcript": "dialogue line", "translation": "translated dialogue line" } ],',
             isFirst
               ? '  "voiceProfile": { "gender": "male | female | neutral", "pitch": "low | medium | high", "matchedGeminiVoice": "exact voice name from list below" }'
@@ -2706,6 +2874,9 @@
                         id: { type: 'STRING' },
                         gender: { type: 'STRING', enum: ['male', 'female', 'neutral'] },
                         pitch: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+                        accent: { type: 'STRING' },
+                        pace: { type: 'STRING', enum: ['slow', 'normal', 'fast'] },
+                        timbre: { type: 'STRING' },
                         style: { type: 'STRING' }
                       },
                       required: ['id', 'gender']
@@ -2745,25 +2916,59 @@
           if (parsed.transcript) allTranscripts.push(String(parsed.transcript).trim());
           if (parsed.translation) allTranslations.push(String(parsed.translation).trim());
 
-          // Merge newly discovered speakers into persistent registry across chunks
+          // Merge newly discovered speakers with vocal fingerprints into persistent registry across chunks
           if (Array.isArray(parsed.speakers)) {
             for (const sp of parsed.speakers) {
               const id = String(sp?.id || '').trim().replace(/\s+/g, ' ').slice(0, 32);
               if (!id) continue;
-              if (!speakerRegistry.some(x => x.id.toLowerCase() === id.toLowerCase())) {
-                const rg = String(sp?.gender || '').trim().toLowerCase();
+              const existing = speakerRegistry.find(x => x.id.toLowerCase() === id.toLowerCase());
+              const rg = String(sp?.gender || '').trim().toLowerCase();
+              const cleanGender = rg.startsWith('f') ? 'female' : rg.startsWith('m') ? 'male' : 'neutral';
+              const cleanPitch = String(sp?.pitch || '').trim().toLowerCase();
+              const cleanAccent = String(sp?.accent || '').trim().slice(0, 32);
+              const cleanPace = String(sp?.pace || '').trim().toLowerCase().slice(0, 16);
+              const cleanTimbre = String(sp?.timbre || '').trim().slice(0, 24);
+              const cleanStyle = String(sp?.style || '').trim().slice(0, 48);
+              if (!existing) {
                 speakerRegistry.push({
                   id,
-                  gender: rg.startsWith('f') ? 'female' : rg.startsWith('m') ? 'male' : 'neutral',
-                  pitch: String(sp?.pitch || 'medium').trim().toLowerCase(),
-                  style: String(sp?.style || '').trim().slice(0, 40)
+                  gender: cleanGender,
+                  pitch: cleanPitch || 'medium',
+                  accent: cleanAccent,
+                  pace: cleanPace,
+                  timbre: cleanTimbre,
+                  style: cleanStyle,
+                  medianF0: null
                 });
+              } else {
+                if (existing.gender === 'neutral' && cleanGender !== 'neutral') existing.gender = cleanGender;
+                if (!existing.accent && cleanAccent) existing.accent = cleanAccent;
+                if (!existing.pace && cleanPace) existing.pace = cleanPace;
+                if (!existing.timbre && cleanTimbre) existing.timbre = cleanTimbre;
+                if (!existing.style && cleanStyle) existing.style = cleanStyle;
               }
             }
           }
 
           const chunkSegs = normalizeSegments(parsed.segments, chunk.startSec || 0, chunkDur);
+          // Measure acoustic median F0 Hz for each segment directly from decoded mono samples
+          if (monoSamples) {
+            for (const seg of chunkSegs) {
+              const acousticSeg = measurePitchFromSamples(monoSamples, monoSampleRate, seg.start, seg.end);
+              seg.medianF0 = acousticSeg.medianF0;
+              seg.f0Frames = acousticSeg.frames;
+            }
+          }
           allSegments.push(...chunkSegs);
+
+          // Update each known speaker's medianF0 fingerprint for subsequent chunks
+          for (const sp of speakerRegistry) {
+            const vals = allSegments
+              .filter(s => s.speaker && s.speaker.toLowerCase() === sp.id.toLowerCase() && typeof s.medianF0 === 'number' && (s.f0Frames || 0) >= 6)
+              .map(s => s.medianF0)
+              .sort((a, b) => a - b);
+            if (vals.length) sp.medianF0 = vals[Math.floor(vals.length / 2)];
+          }
 
           el('videoSourceLangDetected').textContent = detectedSourceLang;
           el('videoTranscript').value = allTranscripts.join('\n\n');
@@ -2802,6 +3007,12 @@
         const fullTranslation = allTranslations.join('\n\n').trim();
         if (!fullTranslation) throw new Error('No translated speech was produced from the video.');
 
+        // Acoustic safeguard: split any speaker ID whose segments have clearly bimodal pitch clusters
+        const f0Split = splitMislabeledSpeakersByF0(allSegments, speakerRegistry);
+        if (f0Split.splitCount > 0) {
+          console.log(`[LinguaVoice diarization] Split ${f0Split.splitCount} merged speaker ID(s) via acoustic F0 clustering`);
+        }
+
         // Step 3: Assign a distinct, persistent gender-matched voice to every unique speaker throughout the video
         btn.textContent = 'Generating voice...';
         let wavBlob;
@@ -2831,10 +3042,11 @@
           defaultFemaleVoice
         );
         const speakerVoiceMap = speakerAssignment.speakerCount > 0 ? speakerAssignment.voiceMap : null;
+        const speakerCountLabel = `${speakerAssignment.speakerCount} speaker${speakerAssignment.speakerCount === 1 ? '' : 's'}`;
 
         if (matchMode === 'dialogue' && allSegments.length > 0 && videoJob.duration > 0) {
           if (speakerAssignment.castSummary) {
-            el('videoVoiceStatus').textContent = speakerAssignment.castSummary;
+            el('videoVoiceStatus').textContent = `${speakerCountLabel} detected — ${speakerAssignment.castSummary}`;
           }
           const synced = await buildTimelineWavFromSegments(
             apiKey,
@@ -2851,7 +3063,7 @@
           usedTimelineSync = true;
         } else {
           if (speakerAssignment.speakerCount > 1) {
-            el('videoVoiceStatus').textContent = `${speakerAssignment.speakerCount} speakers detected — pick "Exact dialogue sync" for a separate persistent voice per person`;
+            el('videoVoiceStatus').textContent = `${speakerCountLabel} detected — pick "Exact dialogue sync" for a separate persistent voice per person`;
           } else if (speakerAssignment.castSummary) {
             el('videoVoiceStatus').textContent = speakerAssignment.castSummary;
           }
@@ -2916,7 +3128,7 @@
         const syncNote = usedTimelineSync
           ? `${allSegments.length} dialogues synced to exact source timestamps`
           : `Speech speed: ${dubData.speedFactor.toFixed(2)}x`;
-        summary.textContent = `Source: ${formatMMSS(dubData.sourceDuration)} (${dubData.sourceDuration.toFixed(2)}s) • Dubbed: ${formatMMSS(dubData.finalDuration)} (${dubData.finalDuration.toFixed(2)}s) • Audio peak: ${dubData.dubbedPeakPct ?? dubbedPeakPct}% • ${syncNote}`;
+        summary.textContent = `Source: ${formatMMSS(dubData.sourceDuration)} (${dubData.sourceDuration.toFixed(2)}s) • Dubbed: ${formatMMSS(dubData.finalDuration)} (${dubData.finalDuration.toFixed(2)}s) • ${speakerCountLabel} • Audio peak: ${dubData.dubbedPeakPct ?? dubbedPeakPct}% • ${syncNote}`;
         summary.classList.remove('hidden');
 
         setStatus(`Dubbed video ready! Detected ${detectedSourceLang} → ${tgtLang}, matched to ${dubData.finalDuration.toFixed(2)}s (audio peak ${dubData.dubbedPeakPct ?? dubbedPeakPct}%).`);
