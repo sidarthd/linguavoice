@@ -289,6 +289,32 @@ def build_atempo_chain(speed_ratio: float) -> str:
     return ",".join(filters)
 
 
+def probe_wav_peak_pct(wav_path: Path) -> int:
+    """Measure peak amplitude (0-100%) of a PCM16 WAV file without external deps."""
+    import struct
+    import wave
+
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            if wf.getsampwidth() != 2:
+                return 100
+            max_abs = 0
+            while True:
+                frames = wf.readframes(16384)
+                if not frames:
+                    break
+                count = len(frames) // 2
+                if count == 0:
+                    break
+                samples = struct.unpack(f"<{count}h", frames[: count * 2])
+                chunk_max = max(abs(s) for s in samples)
+                if chunk_max > max_abs:
+                    max_abs = chunk_max
+            return min(100, round((max_abs / 32768.0) * 100))
+    except Exception:
+        return 100
+
+
 def mux_dubbed_video(
     ffmpeg_bin: str,
     source_video: Path,
@@ -304,6 +330,10 @@ def mux_dubbed_video(
     if dub_dur <= 0:
         raise RuntimeError("Could not determine dubbed audio duration.")
 
+    dub_peak_pct = probe_wav_peak_pct(dubbed_audio)
+    if dub_peak_pct == 0:
+        raise RuntimeError("Uploaded dubbed audio track is completely silent.")
+
     speed_factor = 1.0
     filter_parts: list[str] = []
     if match_mode == "stretch":
@@ -311,10 +341,9 @@ def mux_dubbed_video(
         if abs(raw_ratio - 1.0) > 0.01:
             speed_factor = max(0.25, min(4.0, raw_ratio))
             filter_parts.append(build_atempo_chain(speed_factor))
-        # Always pad with trailing silence so audio never ends before video
-        filter_parts.append("apad")
-    else:
-        filter_parts.append("apad")
+    # Resample to standard 48 kHz and pad trailing silence so every browser/QuickTime plays audio cleanly
+    filter_parts.append("aresample=48000")
+    filter_parts.append("apad")
 
     af_chain = ",".join(filter_parts)
 
@@ -337,6 +366,10 @@ def mux_dubbed_video(
             af_chain,
             "-c:a",
             "aac",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
             "-b:a",
             "192k",
             *video_codec_args,
@@ -350,10 +383,12 @@ def mux_dubbed_video(
 
     # Fast stream copy first; fall back to H.264 re-encode if container/codec rejects copy
     proc = run_mux(["-c:v", "copy"])
-    if proc.returncode != 0 or not output_video.exists():
+    if proc.returncode != 0 or not output_video.exists() or not has_audio_stream(ffmpeg_bin, output_video):
         proc = run_mux(["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "24", "-pix_fmt", "yuv420p"])
     if proc.returncode != 0 or not output_video.exists():
         raise RuntimeError(proc.stderr.strip() or "Failed to merge dubbed audio with video.")
+    if not has_audio_stream(ffmpeg_bin, output_video):
+        raise RuntimeError("Muxed MP4 is missing its audio stream.")
 
     final_dur = probe_duration_sec(ffmpeg_bin, output_video)
     return {
@@ -361,6 +396,7 @@ def mux_dubbed_video(
         "dubbedDuration": round(dub_dur, 2),
         "finalDuration": round(final_dur or source_dur, 2),
         "speedFactor": round(speed_factor, 3),
+        "dubbedPeakPct": dub_peak_pct,
     }
 
 
