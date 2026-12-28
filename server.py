@@ -33,7 +33,7 @@ DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts"
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB max per Gemini JSON request
 MAX_VIDEO_BYTES = 150 * 1024 * 1024  # 150 MB max per source video
 MAX_DUB_AUDIO_BYTES = 80 * 1024 * 1024  # 80 MB max per dubbed WAV upload
-JOB_TTL_SEC = 60 * 60  # Clean up temp video jobs after 1 hour
+JOB_TTL_SEC = 6 * 60 * 60  # Clean up temp video jobs after 6 hours of inactivity
 RATE_LIMIT_WINDOW_SEC = 60
 RATE_LIMIT_MAX_REQ = 60  # requests per IP per minute
 
@@ -173,6 +173,15 @@ def cleanup_old_jobs() -> None:
                         shutil.rmtree(child, ignore_errors=True)
                 except OSError:
                     pass
+    except OSError:
+        pass
+
+
+def touch_job(job_dir: Path) -> None:
+    """Keep active job directories from expiring during long dubbing sessions."""
+    try:
+        if job_dir.is_dir():
+            os.utime(job_dir, None)
     except OSError:
         pass
 
@@ -721,6 +730,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
             if not meta_file.exists():
                 self._send_json(404, {"error": {"message": "Video job not found or expired."}})
                 return
+            touch_job(job_dir)
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
             video_path = job_dir / meta.get("sourcePath", "source.mp4")
             ctype = mimetypes.guess_type(video_path.name)[0] or "video/mp4"
@@ -732,7 +742,9 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
             if not JOB_ID_RE.match(job_id):
                 self._send_json(400, {"error": {"message": "Invalid job ID."}})
                 return
-            wav_path = JOBS_DIR / job_id / "source_audio.wav"
+            job_dir = JOBS_DIR / job_id
+            touch_job(job_dir)
+            wav_path = job_dir / "source_audio.wav"
             self._send_file(wav_path, "audio/wav")
             return
 
@@ -865,6 +877,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
         if not meta_file.exists():
             self._send_json(404, {"error": {"message": "Video job not found or expired. Re-upload or reload the video link."}})
             return
+        touch_job(job_dir)
 
         ffmpeg_bin = get_ffmpeg_bin()
         if not ffmpeg_bin:

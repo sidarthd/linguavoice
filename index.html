@@ -2793,6 +2793,45 @@
     };
     // ==================== VIDEO DUBBING MODE ====================
     let videoJob = null; // { jobId, filename, duration, audioUrl, videoUrl }
+    let lastVideoSource = null; // { type: 'file', file } | { type: 'url', url }
+
+    async function recreateVideoJobFromSource(signal) {
+      if (!lastVideoSource) {
+        throw new Error('Video job expired. Please re-upload or reload the video link.');
+      }
+      let res;
+      if (lastVideoSource.type === 'file') {
+        const f = lastVideoSource.file;
+        res = await fetch('/api/video/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': f.type || 'application/octet-stream',
+            'X-Filename': encodeURIComponent(f.name)
+          },
+          body: f,
+          signal
+        });
+      } else {
+        res = await fetch('/api/video/fetch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: lastVideoSource.url }),
+          signal
+        });
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.jobId || !data.videoUrl) {
+        throw new Error(data.error?.message || `Failed to reload expired video job (HTTP ${res.status})`);
+      }
+      const dur = Number.isFinite(Number(data.duration)) ? Number(data.duration) : 0;
+      videoJob = { ...data, duration: dur, filename: data.filename || 'video.mp4' };
+      const srcPlayer = el('videoSourcePlayer');
+      if (srcPlayer) {
+        srcPlayer.src = videoJob.videoUrl;
+        srcPlayer.load();
+      }
+      return videoJob;
+    }
     let videoDubAbort = null;
     let videoDubCancelled = false;
     let videoVoiceGender = 'neutral';
@@ -2905,6 +2944,7 @@
           const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140) || '(empty body)';
           throw new Error(`Unexpected response from /api/video/upload (HTTP ${res.status}, ${ctype}): ${snippet}`);
         }
+        lastVideoSource = { type: 'file', file };
         populateLoadedVideo(data);
       } catch (err) {
         setStatus(`Video upload error: ${err.message}`, true);
@@ -2937,6 +2977,7 @@
           const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140) || '(empty body)';
           throw new Error(`Unexpected response from /api/video/fetch (HTTP ${res.status}, ${ctype}): ${snippet}`);
         }
+        lastVideoSource = { type: 'url', url };
         populateLoadedVideo(data);
       } catch (err) {
         setStatus(`Video link error: ${err.message}`, true);
@@ -3002,9 +3043,14 @@
       el('videoDurationSummary').classList.add('hidden');
 
       try {
-        // Step 1: Fetch extracted audio WAV from server
+        // Step 1: Fetch extracted audio WAV from server (auto-recreate job if server restarted/expired)
         setStatus('Step 1/4: Loading extracted audio track...');
-        const audioRes = await fetch(videoJob.audioUrl, { signal });
+        let audioRes = await fetch(videoJob.audioUrl, { signal });
+        if (audioRes.status === 404 && lastVideoSource) {
+          setStatus('Step 1/4: Video job expired on server — re-uploading source video automatically...');
+          await recreateVideoJobFromSource(signal);
+          audioRes = await fetch(videoJob.audioUrl, { signal });
+        }
         if (!audioRes.ok) throw new Error('Could not load extracted audio track from server.');
         const sourceWavBlob = await audioRes.blob();
 
@@ -3387,19 +3433,29 @@
         }
 
         // Step 4: Upload dubbed WAV to server & mux MP4 matched to exact source video duration
+        // If Render restarted/redeployed or the job expired (404), auto-recreate the job from the original file/URL and retry once.
         btn.textContent = 'Merging video...';
-        setStatus(`Step 4/4: Merging dubbed audio (peak ${dubbedPeakPct}%, ${formatMMSS(videoJob.duration)}) into final MP4...`);
+        setStatus(`Step 4/4: Merging dubbed audio (peak ${dubbedPeakPct}%, ${formatMMSS(effectiveDuration)}) into final MP4...`);
         const serverMatchMode = usedTimelineSync ? 'pad' : matchMode;
-        const dubRes = await fetch(
-          `/api/video/dub?jobId=${encodeURIComponent(videoJob.jobId)}&targetDuration=${encodeURIComponent(videoJob.duration)}&matchMode=${encodeURIComponent(serverMatchMode)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'audio/wav' },
-            body: wavBlob,
-            signal
-          }
-        );
-        const dubData = await dubRes.json().catch(() => ({}));
+        const postDubMerge = async () => {
+          const r = await fetch(
+            `/api/video/dub?jobId=${encodeURIComponent(videoJob.jobId)}&targetDuration=${encodeURIComponent(effectiveDuration)}&matchMode=${encodeURIComponent(serverMatchMode)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'audio/wav' },
+              body: wavBlob,
+              signal
+            }
+          );
+          const d = await r.json().catch(() => ({}));
+          return { res: r, data: d };
+        };
+        let { res: dubRes, data: dubData } = await postDubMerge();
+        if (dubRes.status === 404 && lastVideoSource) {
+          setStatus('Step 4/4: Video job expired on server — re-uploading source video automatically and retrying merge...');
+          await recreateVideoJobFromSource(signal);
+          ({ res: dubRes, data: dubData } = await postDubMerge());
+        }
         if (!dubRes.ok) throw new Error(dubData.error?.message || `Video merge failed (HTTP ${dubRes.status})`);
 
         const dubbedPlayer = el('videoDubbedPlayer');
