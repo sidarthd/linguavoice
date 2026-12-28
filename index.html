@@ -234,7 +234,7 @@
 
           <div class="flex items-center justify-between gap-2 text-xs">
             <label class="text-slate-400 shrink-0" for="ttsSyncMode">TTS Quota Mode:</label>
-            <select id="ttsSyncMode" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
+            <select id="ttsSyncMode" autocomplete="off" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
               <option value="dialogue" selected>Exact dialogue sync (1 req per line)</option>
               <option value="save">Save quota (1 req, match total length)</option>
             </select>
@@ -311,7 +311,7 @@
 
           <div>
             <label class="block text-xs text-slate-400 mb-1" for="videoDurationMode">Duration Sync Mode</label>
-            <select id="videoDurationMode" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <select id="videoDurationMode" autocomplete="off" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="dialogue" selected>Exact dialogue sync (1 req per line)</option>
               <option value="stretch">Save quota (1 req, match exact length)</option>
               <option value="pad">Save quota (1 req, natural speed)</option>
@@ -3328,15 +3328,18 @@
         const speakerVoiceMap = speakerAssignment.speakerCount > 0 ? speakerAssignment.voiceMap : null;
         const speakerPitchMap = speakerAssignment.speakerCount > 0 ? speakerAssignment.pitchMap : null;
         const speakerCountLabel = `${speakerAssignment.speakerCount} speaker${speakerAssignment.speakerCount === 1 ? '' : 's'}`;
+        const effectiveDuration = (Number(videoJob.duration) > 0)
+          ? Number(videoJob.duration)
+          : (allSegments.length ? Math.max(...allSegments.map(s => Number(s.end) || 0)) : 0);
 
-        if (matchMode === 'dialogue' && allSegments.length > 0 && videoJob.duration > 0) {
+        if (matchMode === 'dialogue' && allSegments.length > 0 && effectiveDuration > 0) {
           if (speakerAssignment.castSummary) {
             el('videoVoiceStatus').textContent = `${speakerCountLabel} detected — ${speakerAssignment.castSummary}`;
           }
           const synced = await buildTimelineWavFromSegments(
             apiKey,
             allSegments,
-            videoJob.duration,
+            effectiveDuration,
             activeVoice,
             targetCode,
             signal,
@@ -3348,13 +3351,19 @@
           wavBlob = synced.wavBlob;
           usedTimelineSync = true;
         } else {
-          if (speakerAssignment.speakerCount > 1) {
-            const genderBreakdown = (typeof speakerAssignment.maleCount === 'number' && typeof speakerAssignment.femaleCount === 'number')
-              ? ` (${speakerAssignment.maleCount} male, ${speakerAssignment.femaleCount} female)`
-              : '';
-            el('videoVoiceStatus').textContent = `${speakerCountLabel} detected${genderBreakdown} — pick "Exact dialogue sync" for a separate persistent voice per person`;
-          } else if (speakerAssignment.castSummary) {
-            el('videoVoiceStatus').textContent = speakerAssignment.castSummary;
+          const genderBreakdown = (typeof speakerAssignment.maleCount === 'number' && typeof speakerAssignment.femaleCount === 'number')
+            ? ` (${speakerAssignment.maleCount} male, ${speakerAssignment.femaleCount} female)`
+            : '';
+          if (matchMode !== 'dialogue') {
+            const modeSelect = el('videoDurationMode');
+            const modeLabel = modeSelect?.selectedOptions?.[0]?.textContent?.trim() || matchMode;
+            el('videoVoiceStatus').textContent = speakerAssignment.speakerCount > 1
+              ? `${speakerCountLabel} detected${genderBreakdown} — Duration Sync Mode is set to "${modeLabel}". Switch Duration Sync Mode to "Exact dialogue sync" for a separate persistent voice per person.`
+              : (speakerAssignment.castSummary || `Duration Sync Mode: ${modeLabel}`);
+          } else if (allSegments.length === 0) {
+            el('videoVoiceStatus').textContent = `${speakerCountLabel} detected${genderBreakdown} — no timestamped dialogue lines were returned, so single-voice fallback was used`;
+          } else {
+            el('videoVoiceStatus').textContent = `${speakerCountLabel} detected${genderBreakdown} — audio duration was unavailable, so single-voice fallback was used`;
           }
           const fallback = await synthesizeDubbedWavBlob(apiKey, fullTranslation, activeVoice, targetCode, signal);
           wavBlob = fallback.wavBlob;
@@ -3435,6 +3444,20 @@
         cancelBtn.classList.add('hidden');
       }
     };
+
+    // Keep the Audio/Text "TTS Quota Mode" and Video Dubbing "Duration Sync Mode" dropdowns in sync
+    const syncTtsModeSelects = (sourceId, targetId) => {
+      const src = el(sourceId);
+      const dst = el(targetId);
+      if (!src || !dst) return;
+      src.addEventListener('change', () => {
+        if (src.value === 'dialogue' && dst.value !== 'dialogue') {
+          dst.value = 'dialogue';
+        }
+      });
+    };
+    syncTtsModeSelects('ttsSyncMode', 'videoDurationMode');
+    syncTtsModeSelects('videoDurationMode', 'ttsSyncMode');
   </script>
 </body>
 </html>
