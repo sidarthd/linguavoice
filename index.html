@@ -235,7 +235,7 @@
           <div class="flex items-center justify-between gap-2 text-xs">
             <label class="text-slate-400 shrink-0" for="ttsSyncMode">TTS Quota Mode:</label>
             <select id="ttsSyncMode" autocomplete="off" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500">
-              <option value="dialogue" selected>Exact dialogue sync (1 req per line)</option>
+              <option value="dialogue" selected>Exact dialogue sync (batched, min requests)</option>
               <option value="save">Save quota (1 req, match total length)</option>
             </select>
           </div>
@@ -312,7 +312,7 @@
           <div>
             <label class="block text-xs text-slate-400 mb-1" for="videoDurationMode">Duration Sync Mode</label>
             <select id="videoDurationMode" autocomplete="off" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="dialogue" selected>Exact dialogue sync (1 req per line)</option>
+              <option value="dialogue" selected>Exact dialogue sync (batched, min requests)</option>
               <option value="stretch">Save quota (1 req, match exact length)</option>
               <option value="pad">Save quota (1 req, natural speed)</option>
             </select>
@@ -2556,16 +2556,120 @@
       return outBytes;
     }
 
-    // Synthesize each dialogue segment via Gemini TTS, apply speaker pitch tier if needed, time-fit to EXACT [start, end], and assemble exact-length WAV
+    // Split a single batched PCM16 clip into exactly `texts.length` slices by snapping proportional char-length boundaries to silence valleys
+    function splitBatchedPcmBySilences(pcmBytes, sampleRate, texts) {
+      const k = texts.length;
+      if (k <= 1 || !pcmBytes || pcmBytes.length < 4) return [pcmBytes];
+      const trimmed = trimSilencePcm16(pcmBytes, sampleRate);
+      const totalSamples = Math.floor(trimmed.length / 2);
+      if (totalSamples < k * 64) {
+        // Fallback: even proportional split if audio is extremely short
+        const out = [];
+        const totalChars = Math.max(1, texts.reduce((acc, t) => acc + Math.max(1, String(t || '').length), 0));
+        let cursor = 0;
+        for (let i = 0; i < k; i++) {
+          const share = i === k - 1
+            ? totalSamples - cursor
+            : Math.max(1, Math.round(totalSamples * (Math.max(1, String(texts[i] || '').length) / totalChars)));
+          const end = Math.min(totalSamples, cursor + share);
+          out.push(trimmed.subarray(cursor * 2, end * 2));
+          cursor = end;
+        }
+        return out;
+      }
+
+      const view = new DataView(trimmed.buffer, trimmed.byteOffset, trimmed.byteLength);
+      const frameSamples = Math.max(120, Math.round(sampleRate * 0.015)); // 15 ms RMS frames
+      const numFrames = Math.max(1, Math.floor(totalSamples / frameSamples));
+      const rms = new Float32Array(numFrames);
+      const nonZeroRms = [];
+      for (let f = 0; f < numFrames; f++) {
+        const s0 = f * frameSamples;
+        const s1 = Math.min(totalSamples, s0 + frameSamples);
+        let sumSq = 0;
+        for (let s = s0; s < s1; s++) {
+          const v = view.getInt16(s * 2, true) / 32768;
+          sumSq += v * v;
+        }
+        const e = Math.sqrt(sumSq / Math.max(1, s1 - s0));
+        rms[f] = e;
+        if (e > 0.002) nonZeroRms.push(e);
+      }
+
+      // Cumulative character weights for expected boundary positions
+      const weights = texts.map(t => Math.max(1, String(t || '').trim().length));
+      const totalWeight = weights.reduce((a, b) => a + b, 0);
+      const minGapSamples = Math.max(16, Math.round(sampleRate * 0.08)); // at least 80 ms per dialogue
+      const minGapFrames = Math.max(1, Math.floor(minGapSamples / frameSamples));
+
+      // Compute median active energy for adaptive silence-valley scoring
+      nonZeroRms.sort((a, b) => a - b);
+      const medianRms = nonZeroRms.length ? nonZeroRms[Math.floor(nonZeroRms.length * 0.5)] : 0.05;
+      const silenceThresh = Math.max(0.008, Math.min(0.045, medianRms * 0.25));
+
+      const cutSamples = [0];
+      let prevFrame = 0;
+      let cumWeight = 0;
+      const avgSegFrames = numFrames / k;
+
+      for (let b = 0; b < k - 1; b++) {
+        cumWeight += weights[b];
+        const expectedFrame = Math.round((cumWeight / totalWeight) * numFrames);
+        const remainingBoundaries = k - 1 - b;
+        const minFrame = prevFrame + minGapFrames;
+        const maxFrame = Math.max(minFrame, numFrames - remainingBoundaries * minGapFrames);
+        const clampedTarget = Math.min(maxFrame, Math.max(minFrame, expectedFrame));
+
+        // Search around expected position (±38% of average segment length, min 12 frames ~180ms)
+        const halfWin = Math.max(12, Math.round(avgSegFrames * 0.38));
+        const winStart = Math.max(minFrame, clampedTarget - halfWin);
+        const winEnd = Math.min(maxFrame, clampedTarget + halfWin);
+
+        // Score every frame in the window: favor deep silence valleys close to the expected proportional position
+        let bestFrame = clampedTarget;
+        let bestScore = Infinity;
+        for (let f = winStart; f <= winEnd; f++) {
+          // 3-frame smoothed energy around f so single zero-crossings don't fool the splitter
+          const f0 = Math.max(0, f - 1);
+          const f1 = Math.min(numFrames - 1, f + 1);
+          const localE = (rms[f0] + rms[f] + rms[f1]) / 3;
+          const distPenalty = Math.abs(f - clampedTarget) / Math.max(1, halfWin);
+          // Silence bonus drops score sharply when inside a true quiet gap between lines
+          const silencePenalty = localE <= silenceThresh ? localE * 0.5 : (localE / Math.max(0.005, medianRms)) * 2.5;
+          const score = silencePenalty + distPenalty * 0.35;
+          if (score < bestScore) {
+            bestScore = score;
+            bestFrame = f;
+          }
+        }
+
+        prevFrame = bestFrame;
+        cutSamples.push(Math.min(totalSamples, bestFrame * frameSamples));
+      }
+      cutSamples.push(totalSamples);
+
+      const slices = [];
+      for (let i = 0; i < k; i++) {
+        const startByte = cutSamples[i] * 2;
+        const endByte = Math.max(startByte + 2, cutSamples[i + 1] * 2);
+        const rawSlice = trimmed.subarray(startByte, Math.min(trimmed.length, endByte));
+        slices.push(rawSlice.length >= 64 ? trimSilencePcm16(rawSlice, sampleRate) : rawSlice);
+      }
+      return slices;
+    }
+
+    // Synthesize dialogue segments with MINIMUM TTS requests by batching per unique (voice, pitch), splitting back on silence valleys, and exact-fitting every [start, end]
     async function buildTimelineWavFromSegments(apiKey, segments, totalDurationSec, voiceName, targetCode, signal, statusPrefix = 'Audio sync', genderVoiceMap = null, speakerVoiceMap = null, speakerPitchMap = null) {
       let sampleRate = 24000;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
       const fittedItems = [];
 
+      // Group segments by resolved (voice, pitch) while keeping each speaker's unique persistent voice intact
+      const MAX_BATCH_CHARS = 1800;
+      const groupsMap = new Map();
+      const groupOrder = [];
       for (let i = 0; i < segments.length; i++) {
-        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const seg = segments[i];
-        const segDur = Math.max(0.15, seg.end - seg.start);
         const segVoice = (speakerVoiceMap && seg.speaker && speakerVoiceMap[seg.speaker])
           ? speakerVoiceMap[seg.speaker]
           : (genderVoiceMap && seg.gender === 'female')
@@ -2576,18 +2680,66 @@
         const segPitch = (speakerPitchMap && seg.speaker && typeof speakerPitchMap[seg.speaker] === 'number')
           ? speakerPitchMap[seg.speaker]
           : 1.0;
+        const key = `${segVoice}@${segPitch.toFixed(2)}`;
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, { voice: segVoice, pitch: segPitch, speaker: seg.speaker || '', gender: seg.gender || 'neutral', items: [] });
+          groupOrder.push(key);
+        }
+        groupsMap.get(key).items.push({ seg, origIdx: i });
+      }
+
+      // Split any speaker group only when combined text exceeds MAX_BATCH_CHARS so TTS stays reliable
+      const batches = [];
+      for (const key of groupOrder) {
+        const grp = groupsMap.get(key);
+        let cur = [];
+        let curLen = 0;
+        for (const entry of grp.items) {
+          const textLen = String(entry.seg.translation || '').trim().length + 6;
+          if (cur.length > 0 && curLen + textLen > MAX_BATCH_CHARS) {
+            batches.push({ voice: grp.voice, pitch: grp.pitch, speaker: grp.speaker, gender: grp.gender, items: cur });
+            cur = [];
+            curLen = 0;
+          }
+          cur.push(entry);
+          curLen += textLen;
+        }
+        if (cur.length > 0) {
+          batches.push({ voice: grp.voice, pitch: grp.pitch, speaker: grp.speaker, gender: grp.gender, items: cur });
+        }
+      }
+
+      const savedReqs = Math.max(0, segments.length - batches.length);
+      console.log(`[LinguaVoice TTS batching] ${segments.length} dialogue line(s) → ${batches.length} TTS request(s) (saved ${savedReqs} reqs)`);
+
+      for (let b = 0; b < batches.length; b++) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const batch = batches[b];
+        const texts = batch.items.map(x => String(x.seg.translation || '').trim());
+        const combinedText = texts.length === 1 ? texts[0] : texts.join('\n\n...\n\n');
         const labelBits = [];
-        if (seg.speaker) labelBits.push(seg.speaker);
-        if (seg.gender === 'male' || seg.gender === 'female') labelBits.push(seg.gender);
-        const pitchNote = Math.abs(segPitch - 1.0) >= 0.005 ? `, ${segPitch.toFixed(2)}x pitch` : '';
-        const voiceTag = labelBits.length ? ` [${labelBits.join(' • ')} → ${segVoice}${pitchNote}]` : '';
-        setStatus(`${statusPrefix}: Generating & syncing dialogue ${i + 1}/${segments.length} (${seg.start.toFixed(2)}s–${seg.end.toFixed(2)}s, ${segDur.toFixed(2)}s)${voiceTag}...`);
-        const res = await requestSingleTtsChunk(apiKey, seg.translation, segVoice, targetCode);
+        if (batch.speaker) labelBits.push(batch.speaker);
+        if (batch.gender === 'male' || batch.gender === 'female') labelBits.push(batch.gender);
+        const pitchNote = Math.abs(batch.pitch - 1.0) >= 0.005 ? `, ${batch.pitch.toFixed(2)}x pitch` : '';
+        const voiceTag = labelBits.length ? ` [${labelBits.join(' • ')} → ${batch.voice}${pitchNote}]` : ` [${batch.voice}${pitchNote}]`;
+        setStatus(`${statusPrefix}: Generating batch ${b + 1}/${batches.length} (${texts.length} line${texts.length === 1 ? '' : 's'}, ${segments.length} total synced via ${batches.length} req${batches.length === 1 ? '' : 's'})${voiceTag}...`);
+
+        const res = await requestSingleTtsChunk(apiKey, combinedText, batch.voice, targetCode);
         sampleRate = res.sampleRate || sampleRate;
         usedModel = res.usedModel;
-        const pitchShiftedPcm = shiftPitchPcm16(res.pcm, segPitch);
-        const fittedPcm = timeStretchPcm16(pitchShiftedPcm, sampleRate, segDur);
-        fittedItems.push({ start: seg.start, end: seg.end, pcm: fittedPcm });
+
+        const slices = texts.length === 1
+          ? [res.pcm]
+          : splitBatchedPcmBySilences(res.pcm, sampleRate, texts);
+
+        for (let j = 0; j < batch.items.length; j++) {
+          const { seg } = batch.items[j];
+          const segDur = Math.max(0.15, seg.end - seg.start);
+          const rawSlice = slices[j] || new Uint8Array(0);
+          const pitchShiftedPcm = shiftPitchPcm16(rawSlice, batch.pitch);
+          const fittedPcm = timeStretchPcm16(pitchShiftedPcm, sampleRate, segDur);
+          fittedItems.push({ start: seg.start, end: seg.end, pcm: fittedPcm });
+        }
       }
 
       const totalSamples = Math.max(1, Math.round(totalDurationSec * sampleRate));
@@ -2601,7 +2753,7 @@
         }
       }
 
-      return { wavBlob: pcm16ToWavBlob(master, sampleRate, 1), usedModel, duration: totalDurationSec };
+      return { wavBlob: pcm16ToWavBlob(master, sampleRate, 1), usedModel, duration: totalDurationSec, requestCount: batches.length };
     }
 
     // Synthesize FULL translated text (per-dialogue timeline synced when source audio timestamps exist)
