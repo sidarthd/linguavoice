@@ -593,6 +593,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             self.wfile.write(body)
             self.wfile.flush()
@@ -797,6 +798,7 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
         job_dir.mkdir(parents=True, exist_ok=True)
         video_path = job_dir / f"source{ext}"
         try:
+            print(f"[LinguaVoice upload] start job={job_id} file={filename} bytes={content_length}")
             remaining = content_length
             with open(video_path, "wb") as f:
                 while remaining > 0:
@@ -805,9 +807,13 @@ class LinguaVoiceHandler(BaseHTTPRequestHandler):
                         break
                     f.write(chunk)
                     remaining -= len(chunk)
+            if remaining > 0:
+                raise RuntimeError(f"Upload was incomplete ({remaining} bytes missing). Please retry on a stable connection.")
             result = self._finalize_video_job(job_id, job_dir, video_path, filename)
+            print(f"[LinguaVoice upload] ok job={job_id} duration={result.get('duration')}")
             self._send_json(200, result)
         except Exception as err:
+            print(f"[LinguaVoice upload] error job={job_id}: {err}")
             shutil.rmtree(job_dir, ignore_errors=True)
             self._send_json(500, {"error": {"message": str(err)}})
 
