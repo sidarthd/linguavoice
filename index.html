@@ -2303,7 +2303,8 @@
       return pcmBytes.subarray(startSample * 2, endSample * 2);
     }
 
-    // Single-pass Hanning-windowed OLA time-stretch of Float32Array to exact targetSamples
+    // Single-pass Hanning-windowed WSOLA (Waveform Similarity Overlap-Add) time-stretch of Float32Array to exact targetSamples.
+    // Phase-aligns each overlapping grain via cross-correlation so stretched speech sounds smooth and natural without metallic echo.
     function olaStretchFloat32(src, targetSamples) {
       const inSamples = src.length;
       if (inSamples === 0 || targetSamples <= 0) return new Float32Array(Math.max(1, targetSamples));
@@ -2318,16 +2319,47 @@
         win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winSize - 1)));
       }
 
+      const maxSearch = Math.min(120, Math.floor(winSize * 0.25)); // ±5 ms @ 24 kHz
+      const corrLen = Math.min(256, Math.floor(winSize / 2));
+      const maxInPos = Math.max(0, inSamples - winSize);
+
       let outPos = 0;
       let frameIdx = 0;
       while (outPos < targetSamples) {
-        const inPos = Math.min(
-          Math.max(0, inSamples - winSize),
-          Math.round(frameIdx * outHop * ratio)
-        );
+        const nominalIn = Math.min(maxInPos, Math.max(0, Math.round(frameIdx * outHop * ratio)));
+        let bestIn = nominalIn;
+
+        if (frameIdx > 0 && maxSearch > 0 && corrLen > 16) {
+          const sStart = Math.max(0, nominalIn - maxSearch);
+          const sEnd = Math.min(maxInPos, nominalIn + maxSearch);
+          let bestCorr = -Infinity;
+          for (let cand = sStart; cand <= sEnd; cand += 2) {
+            let dot = 0;
+            let eA = 0;
+            let eB = 0;
+            for (let k = 0; k < corrLen; k += 2) {
+              const oi = outPos + k;
+              if (oi >= targetSamples) break;
+              const nv = norm[oi];
+              if (nv <= 1e-4) continue;
+              const a = out[oi] / nv;
+              const b = src[cand + k];
+              dot += a * b;
+              eA += a * a;
+              eB += b * b;
+            }
+            const denom = Math.sqrt(eA * eB);
+            const score = denom > 1e-6 ? dot / denom : 0;
+            if (score > bestCorr) {
+              bestCorr = score;
+              bestIn = cand;
+            }
+          }
+        }
+
         for (let j = 0; j < winSize; j++) {
           const oi = outPos + j;
-          const ii = inPos + j;
+          const ii = bestIn + j;
           if (oi >= targetSamples) break;
           if (ii >= inSamples) break;
           const w = win[j];
@@ -2340,6 +2372,14 @@
 
       for (let i = 0; i < targetSamples; i++) {
         out[i] = norm[i] > 1e-4 ? out[i] / norm[i] : 0;
+      }
+
+      // Gentle edge taper (up to 5 ms) to prevent clicks between spliced dialogue segments
+      const fade = Math.min(120, Math.floor(targetSamples * 0.05));
+      for (let i = 0; i < fade; i++) {
+        const g = (i + 1) / (fade + 1);
+        out[i] *= g;
+        out[targetSamples - 1 - i] *= g;
       }
       return out;
     }
@@ -2442,27 +2482,10 @@
         return { pcm: out, rawRatio, appliedRatio: minRate, clamped: true };
       }
 
-      // Case 3: Longer than natural maxRate -> cap at maxRate up to 1.38x hard natural ceiling
-      // (Lines >1.28x are first rewritten shorter in a single batched pass before falling back here.)
-      const hardCap = Math.max(maxRate, 1.38);
-      const effectiveRate = Math.min(rawRatio, hardCap);
-      const fittedDur = (inSamples / effectiveRate) / sampleRate;
-      const stretched = timeStretchPcm16(trimmed, sampleRate, fittedDur);
-      const out = new Uint8Array(targetSamples * 2);
-      const copyLen = Math.min(stretched.length, out.length);
-      out.set(stretched.subarray(0, copyLen), 0);
-      // Short 15 ms cosine fade-out if trimmed to slot boundary so it never clicks
-      if (stretched.length > out.length) {
-        const outView = new DataView(out.buffer);
-        const fadeSamples = Math.min(Math.floor(targetSamples * 0.25), Math.round(sampleRate * 0.015));
-        for (let i = 0; i < fadeSamples; i++) {
-          const idx = targetSamples - fadeSamples + i;
-          const fade = 0.5 * (1 + Math.cos(Math.PI * (i + 1) / Math.max(1, fadeSamples)));
-          const s = outView.getInt16(idx * 2, true);
-          outView.setInt16(idx * 2, Math.round(s * fade), true);
-        }
-      }
-      return { pcm: out, rawRatio, appliedRatio: effectiveRate, clamped: rawRatio > effectiveRate };
+      // Case 3: Longer than natural maxRate -> smoothly WSOLA-stretch the COMPLETE line to exact targetDurationSec
+      // (Never truncates the end of words; multi-pass WSOLA preserves pitch and natural vocal quality.)
+      const fitted = timeStretchPcm16(trimmed, sampleRate, targetDurationSec);
+      return { pcm: fitted, rawRatio, appliedRatio: rawRatio, clamped: rawRatio > maxRate };
     }
 
     // Assign a distinct, persistent gender-matched Gemini voice (plus pitch tier when >16 male / >14 female) to every unique speaker
