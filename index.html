@@ -2413,6 +2413,58 @@
       return result;
     }
 
+    // Match each dialogue's EXACT [start, end] slot duration while keeping speaking speed natural (0.85x–1.25x)
+    function naturalFitDialoguePcm16(pcmBytes, sampleRate, targetDurationSec, minRate = 0.85, maxRate = 1.25) {
+      const targetSamples = Math.max(1, Math.round(targetDurationSec * sampleRate));
+      const trimmed = trimSilencePcm16(pcmBytes, sampleRate);
+      const inSamples = Math.floor(trimmed.length / 2);
+      if (inSamples === 0) {
+        return { pcm: new Uint8Array(targetSamples * 2), rawRatio: 1.0, appliedRatio: 1.0, clamped: false };
+      }
+
+      const rawRatio = inSamples / targetSamples;
+
+      // Case 1: Inside natural speaking speed band -> exact pitch-preserving stretch to targetDurationSec
+      if (rawRatio >= minRate && rawRatio <= maxRate) {
+        const fitted = timeStretchPcm16(trimmed, sampleRate, targetDurationSec);
+        return { pcm: fitted, rawRatio, appliedRatio: rawRatio, clamped: false };
+      }
+
+      // Case 2: Too short for the slot (would sound slow-motion if stretched below minRate)
+      // Stretch gently only to minRate, then center inside exact targetSamples with silence padding
+      if (rawRatio < minRate) {
+        const gentleTargetDur = Math.min(targetDurationSec, (inSamples / minRate) / sampleRate);
+        const stretched = timeStretchPcm16(trimmed, sampleRate, gentleTargetDur);
+        const out = new Uint8Array(targetSamples * 2);
+        const maxCopy = Math.min(stretched.length, out.length);
+        const padSamples = Math.max(0, Math.floor((out.length - maxCopy) / 4));
+        out.set(stretched.subarray(0, maxCopy), padSamples * 2);
+        return { pcm: out, rawRatio, appliedRatio: minRate, clamped: true };
+      }
+
+      // Case 3: Longer than natural maxRate -> cap at maxRate up to 1.38x hard natural ceiling
+      // (Lines >1.28x are first rewritten shorter in a single batched pass before falling back here.)
+      const hardCap = Math.max(maxRate, 1.38);
+      const effectiveRate = Math.min(rawRatio, hardCap);
+      const fittedDur = (inSamples / effectiveRate) / sampleRate;
+      const stretched = timeStretchPcm16(trimmed, sampleRate, fittedDur);
+      const out = new Uint8Array(targetSamples * 2);
+      const copyLen = Math.min(stretched.length, out.length);
+      out.set(stretched.subarray(0, copyLen), 0);
+      // Short 15 ms cosine fade-out if trimmed to slot boundary so it never clicks
+      if (stretched.length > out.length) {
+        const outView = new DataView(out.buffer);
+        const fadeSamples = Math.min(Math.floor(targetSamples * 0.25), Math.round(sampleRate * 0.015));
+        for (let i = 0; i < fadeSamples; i++) {
+          const idx = targetSamples - fadeSamples + i;
+          const fade = 0.5 * (1 + Math.cos(Math.PI * (i + 1) / Math.max(1, fadeSamples)));
+          const s = outView.getInt16(idx * 2, true);
+          outView.setInt16(idx * 2, Math.round(s * fade), true);
+        }
+      }
+      return { pcm: out, rawRatio, appliedRatio: effectiveRate, clamped: rawRatio > effectiveRate };
+    }
+
     // Assign a distinct, persistent gender-matched Gemini voice (plus pitch tier when >16 male / >14 female) to every unique speaker
     function assignSpeakerVoices(segments, speakerRegistry, customVoiceId, genderLock, fallbackMale, fallbackFemale) {
       const voiceMap = {};
@@ -2658,71 +2710,105 @@
       return slices;
     }
 
-    // Synthesize dialogue segments with MINIMUM TTS requests by batching per unique (voice, pitch), splitting back on silence valleys, and exact-fitting every [start, end]
+    // Synthesize the ENTIRE video's dialogue segments in 1 SINGLE TTS request (split only if script >6500 chars),
+    // split back on silence valleys, differentiate EVERY speaker with a persistent gender-matched pitch register in DSP (0 extra API calls),
+    // and fit every dialogue to its EXACT [start, end] slot at natural speaking speed.
     async function buildTimelineWavFromSegments(apiKey, segments, totalDurationSec, voiceName, targetCode, signal, statusPrefix = 'Audio sync', genderVoiceMap = null, speakerVoiceMap = null, speakerPitchMap = null) {
       let sampleRate = 24000;
       let usedModel = localStorage.getItem('lv_gemini_tts_model') || DEFAULT_TTS_MODEL;
       const fittedItems = [];
 
-      // Group segments by resolved (voice, pitch) while keeping each speaker's unique persistent voice intact
-      const MAX_BATCH_CHARS = 1800;
-      const groupsMap = new Map();
-      const groupOrder = [];
-      for (let i = 0; i < segments.length; i++) {
-        const seg = segments[i];
-        const segVoice = (speakerVoiceMap && seg.speaker && speakerVoiceMap[seg.speaker])
-          ? speakerVoiceMap[seg.speaker]
-          : (genderVoiceMap && seg.gender === 'female')
-            ? genderVoiceMap.female
-            : (genderVoiceMap && seg.gender === 'male')
-              ? genderVoiceMap.male
-              : voiceName;
-        const segPitch = (speakerPitchMap && seg.speaker && typeof speakerPitchMap[seg.speaker] === 'number')
-          ? speakerPitchMap[seg.speaker]
-          : 1.0;
-        const key = `${segVoice}@${segPitch.toFixed(2)}`;
-        if (!groupsMap.has(key)) {
-          groupsMap.set(key, { voice: segVoice, pitch: segPitch, speaker: seg.speaker || '', gender: seg.gender || 'neutral', items: [] });
-          groupOrder.push(key);
+      // Pick a single base Gemini voice for the whole video so ALL dialogue lines fit in 1 TTS request
+      const baseVoiceInfo = (typeof GEMINI_VOICES !== 'undefined' && Array.isArray(GEMINI_VOICES))
+        ? GEMINI_VOICES.find(v => v.name === voiceName)
+        : null;
+      const baseGender = baseVoiceInfo?.gender || 'male';
+
+      // Build deterministic, unique, persistent gender-matched DSP pitch multiplier per speaker (0 extra API requests)
+      const speakerDspPitchMap = {};
+      const speakerGenderVotes = {};
+      const speakerOrder = [];
+      for (const seg of segments) {
+        const sid = seg.speaker || 'Speaker 1';
+        if (!speakerGenderVotes[sid]) {
+          speakerGenderVotes[sid] = { male: 0, female: 0 };
+          speakerOrder.push(sid);
         }
-        groupsMap.get(key).items.push({ seg, origIdx: i });
+        const d = Math.max(0.15, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+        if (seg.gender === 'female') speakerGenderVotes[sid].female += d;
+        else if (seg.gender === 'male') speakerGenderVotes[sid].male += d;
       }
 
-      // Split any speaker group only when combined text exceeds MAX_BATCH_CHARS so TTS stays reliable
-      const batches = [];
-      for (const key of groupOrder) {
-        const grp = groupsMap.get(key);
-        let cur = [];
-        let curLen = 0;
-        for (const entry of grp.items) {
-          const textLen = String(entry.seg.translation || '').trim().length + 6;
-          if (cur.length > 0 && curLen + textLen > MAX_BATCH_CHARS) {
-            batches.push({ voice: grp.voice, pitch: grp.pitch, speaker: grp.speaker, gender: grp.gender, items: cur });
-            cur = [];
-            curLen = 0;
+      const sameTiers = [1.0, 0.91, 1.09, 0.85, 1.15, 0.80, 1.20, 0.76, 1.25];
+      const maleFromFemaleTiers = [0.76, 0.71, 0.81, 0.67, 0.85, 0.64, 0.88];
+      const femaleFromMaleTiers = [1.26, 1.32, 1.21, 1.37, 1.17, 1.42, 1.14];
+      let sameIdx = 0;
+      let oppIdx = 0;
+      const usedPitchKeys = new Set();
+      const pickNextUniquePitch = (pool, idxRef, stepDir) => {
+        if (idxRef < pool.length) {
+          const val = pool[idxRef];
+          usedPitchKeys.add(val.toFixed(3));
+          return val;
+        }
+        let extra = idxRef - pool.length + 1;
+        while (extra < 50) {
+          const base = pool[pool.length - 1];
+          const val = Number(Math.max(0.60, Math.min(1.52, base + stepDir * extra * 0.025)).toFixed(3));
+          const key = val.toFixed(3);
+          if (!usedPitchKeys.has(key)) {
+            usedPitchKeys.add(key);
+            return val;
           }
-          cur.push(entry);
-          curLen += textLen;
+          extra++;
         }
-        if (cur.length > 0) {
-          batches.push({ voice: grp.voice, pitch: grp.pitch, speaker: grp.speaker, gender: grp.gender, items: cur });
+        return pool[idxRef % pool.length];
+      };
+
+      for (const sid of speakerOrder) {
+        const v = speakerGenderVotes[sid];
+        const spGender = (v.female > 0 || v.male > 0)
+          ? (v.female > v.male ? 'female' : 'male')
+          : baseGender;
+        if (spGender === baseGender) {
+          speakerDspPitchMap[sid] = pickNextUniquePitch(sameTiers, sameIdx++, 1);
+        } else if (spGender === 'male') {
+          speakerDspPitchMap[sid] = pickNextUniquePitch(maleFromFemaleTiers, oppIdx++, -1);
+        } else {
+          speakerDspPitchMap[sid] = pickNextUniquePitch(femaleFromMaleTiers, oppIdx++, 1);
         }
+      }
+
+      // Pack ALL dialogue lines across the entire video into 1 single TTS request
+      // (split only if script exceeds 6500 chars so ultra-long videos don't truncate)
+      const MAX_SINGLE_REQ_CHARS = 6500;
+      const batches = [];
+      let cur = [];
+      let curLen = 0;
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        const textLen = String(seg.translation || '').trim().length + 6;
+        if (cur.length > 0 && curLen + textLen > MAX_SINGLE_REQ_CHARS) {
+          batches.push({ voice: voiceName, items: cur });
+          cur = [];
+          curLen = 0;
+        }
+        cur.push({ seg, origIdx: i });
+        curLen += textLen;
+      }
+      if (cur.length > 0) {
+        batches.push({ voice: voiceName, items: cur });
       }
 
       const savedReqs = Math.max(0, segments.length - batches.length);
-      console.log(`[LinguaVoice TTS batching] ${segments.length} dialogue line(s) → ${batches.length} TTS request(s) (saved ${savedReqs} reqs)`);
+      console.log(`[LinguaVoice single-req TTS] ${segments.length} dialogue line(s), ${speakerOrder.length} speaker(s) → ${batches.length} TTS request(s) (saved ${savedReqs} reqs)`, speakerDspPitchMap);
 
       for (let b = 0; b < batches.length; b++) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const batch = batches[b];
         const texts = batch.items.map(x => String(x.seg.translation || '').trim());
         const combinedText = texts.length === 1 ? texts[0] : texts.join('\n\n...\n\n');
-        const labelBits = [];
-        if (batch.speaker) labelBits.push(batch.speaker);
-        if (batch.gender === 'male' || batch.gender === 'female') labelBits.push(batch.gender);
-        const pitchNote = Math.abs(batch.pitch - 1.0) >= 0.005 ? `, ${batch.pitch.toFixed(2)}x pitch` : '';
-        const voiceTag = labelBits.length ? ` [${labelBits.join(' • ')} → ${batch.voice}${pitchNote}]` : ` [${batch.voice}${pitchNote}]`;
-        setStatus(`${statusPrefix}: Generating batch ${b + 1}/${batches.length} (${texts.length} line${texts.length === 1 ? '' : 's'}, ${segments.length} total synced via ${batches.length} req${batches.length === 1 ? '' : 's'})${voiceTag}...`);
+        setStatus(`${statusPrefix}: Generating all ${texts.length} dialogue line${texts.length === 1 ? '' : 's'} in ${batches.length} TTS request${batches.length === 1 ? '' : 's'} (${b + 1}/${batches.length}, ${speakerOrder.length} speaker${speakerOrder.length === 1 ? '' : 's'} via DSP voice differentiation)...`);
 
         const res = await requestSingleTtsChunk(apiKey, combinedText, batch.voice, targetCode);
         sampleRate = res.sampleRate || sampleRate;
@@ -2733,14 +2819,32 @@
           : splitBatchedPcmBySilences(res.pcm, sampleRate, texts);
 
         for (let j = 0; j < batch.items.length; j++) {
-          const { seg } = batch.items[j];
+          const { seg, origIdx } = batch.items[j];
+          const sid = seg.speaker || 'Speaker 1';
           const segDur = Math.max(0.15, seg.end - seg.start);
           const rawSlice = slices[j] || new Uint8Array(0);
-          const pitchShiftedPcm = shiftPitchPcm16(rawSlice, batch.pitch);
-          const fittedPcm = timeStretchPcm16(pitchShiftedPcm, sampleRate, segDur);
-          fittedItems.push({ start: seg.start, end: seg.end, pcm: fittedPcm });
+          const dspPitch = speakerDspPitchMap[sid] || 1.0;
+          const pitchShiftedPcm = shiftPitchPcm16(rawSlice, dspPitch);
+          const fit = naturalFitDialoguePcm16(pitchShiftedPcm, sampleRate, segDur);
+          fittedItems.push({
+            origIdx,
+            start: seg.start,
+            end: seg.end,
+            segDur,
+            voice: batch.voice,
+            pitch: dspPitch,
+            speaker: sid,
+            gender: seg.gender || 'neutral',
+            translation: texts[j],
+            rawRatio: fit.rawRatio,
+            appliedRatio: fit.appliedRatio,
+            pcm: fit.pcm
+          });
         }
       }
+
+      const speedSummary = fittedItems.map(it => `${it.appliedRatio.toFixed(2)}x`);
+      console.log(`[LinguaVoice speed sync] ${fittedItems.length} dialogue(s) fitted in ${batches.length} TTS request(s):`, speedSummary.join(', '));
 
       const totalSamples = Math.max(1, Math.round(totalDurationSec * sampleRate));
       const master = new Uint8Array(totalSamples * 2);
@@ -3291,7 +3395,7 @@
             'Identify the spoken source language, transcribe EVERY SINGLE WORD verbatim without skipping or summarizing, and split the speech into natural dialogue segments with exact start and end timestamps (in seconds relative to the start of THIS audio chunk, from 0.0 to ' + chunkDur.toFixed(1) + ').',
             'CRITICAL DIARIZATION / MULTI-SPEAKER RULE: There is NO limit on speaker count — carefully distinguish EVERY different person speaking in the audio, whether there are 2, 5, 10, 20, or any number of speakers taking turns. DO NOT merge two different men or two different women into the same speaker ID just because they share the same gender. Compare vocal timbre, pitch register, accent/region, speaking pace, cadence, and microphone/room acoustics. Label each distinct person consistently ("Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4", ...). Assign a NEW speaker ID whenever a new voice enters, even if the gender matches an earlier speaker. Only reuse an existing ID when it is clearly the same person speaking again. For EVERY segment, set "speaker" to that person\'s ID and "gender" to "male" or "female" (never guess).',
             knownSpeakersBlock,
-            `Translate each dialogue segment concisely and naturally into ${tgtLang} so its spoken duration matches the original dialogue duration (end - start).`,
+            `ISOCHRONOUS & NATURAL-SPEED TRANSLATION RULE: For EVERY segment, translate naturally and idiomatically into ${tgtLang} so its SPOKEN duration at a normal, natural ${tgtLang} speaking pace closely matches the source segment's duration (end - start seconds). Do NOT make a short line overly wordy (avoid forcing rushed speech) and do NOT make a long line overly terse (avoid unnatural slow-motion or dead air). Match the original speaker's pacing and cadence.`,
             'Respond strictly as JSON:',
             '{',
             '  "sourceLanguage": "detected language name",',
